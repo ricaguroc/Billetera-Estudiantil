@@ -1,0 +1,15 @@
+node_modules/
+dist/
+
+# Hardhat build output
+artifacts/
+cache/
+types/
+
+# Ignition local deployments
+ignition/deployments/chain-31337/
+
+# Secrets
+.env
+.env.*
+!.env.example

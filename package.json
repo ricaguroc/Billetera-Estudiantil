@@ -1,0 +1,27 @@
+{
+  "name": "criptoclase",
+  "version": "0.1.0",
+  "description": "CriptoClase (CCL) - educational participation rewards token and on-chain reward shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "hardhat compile",
+    "test": "hardhat test",
+    "clean": "hardhat clean",
+    "node": "hardhat node",
+    "sync:contract": "node scripts/sync-contract.mjs",
+    "reward": "node scripts/reward.mjs",
+    "seed:shop": "node scripts/seed-shop.mjs",
+    "deploy:local": "hardhat ignition deploy ignition/modules/CriptoClaseToken.ts --network localhost && npm run sync:contract"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",
+    "@types/node": "^22.8.5",
+    "hardhat": "^3.11.1",
+    "typescript": "~5.8.0",
+    "viem": "^2.47.6"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.6.1"
+  }
+}
