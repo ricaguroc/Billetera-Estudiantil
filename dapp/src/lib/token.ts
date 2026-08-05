@@ -1,3 +1,5 @@
+import type { Address } from "viem";
+
 import {
   criptoClaseTokenAbi,
   criptoClaseTokenAddress,
@@ -22,3 +24,11 @@ export const RedemptionStatus = {
   Pending: 0,
   Fulfilled: 1,
 } as const;
+
+/** Mirror of the `Redemption` struct returned by `getRedemption`. */
+export type Redemption = {
+  student: Address;
+  rewardId: bigint;
+  cost: bigint;
+  status: (typeof RedemptionStatus)[keyof typeof RedemptionStatus];
+};

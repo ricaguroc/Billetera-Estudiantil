@@ -1,4 +1,4 @@
-import { createConfig, http, injected } from "wagmi";
+import { createConfig, http } from "wagmi";
 import { hardhat } from "wagmi/chains";
 
 /**
@@ -8,12 +8,12 @@ import { hardhat } from "wagmi/chains";
  * network and must never be reachable on a public one. Adding mainnet here would be
  * a domain error, not just a config choice.
  *
- * `injected()` is the connector for any wallet that injects itself into the browser
- * as `window.ethereum` — MetaMask being the one we target.
+ * There are no connectors. This app does not talk to a wallet extension — it derives the
+ * user's key itself (`identity.ts`) and signs with it directly (`useTokenWrite.ts`). wagmi
+ * is kept purely for reads, which need a transport and no account at all.
  */
 export const wagmiConfig = createConfig({
   chains: [hardhat],
-  connectors: [injected()],
   transports: {
     [hardhat.id]: http(),
   },

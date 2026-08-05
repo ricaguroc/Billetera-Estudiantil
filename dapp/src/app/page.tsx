@@ -1,48 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  useConnect,
-  useConnection,
-  useDisconnect,
-  useReadContract,
-  useSwitchChain,
-} from "wagmi";
-import { hardhat } from "wagmi/chains";
+import { useReadContract } from "wagmi";
 
+import { AccessScreen } from "@/components/AccessScreen";
+import { ClassQrCode } from "@/components/ClassQrCode";
 import { CreateRewardForm } from "@/components/CreateRewardForm";
+import { JoinClass } from "@/components/JoinClass";
+import { RedemptionHistory } from "@/components/RedemptionHistory";
 import { RewardCatalog } from "@/components/RewardCatalog";
 import { RewardForm } from "@/components/RewardForm";
+import { useSession } from "@/lib/session";
 import { token } from "@/lib/token";
 
-/**
- * Whether the browser exposes an injected wallet at all.
- *
- * Checked in an effect rather than during render: the server has no `window`, so
- * reading it while rendering would produce a hydration mismatch. `null` means the
- * check has not run yet.
- */
-function useHasInjectedWallet() {
-  const [hasWallet, setHasWallet] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    setHasWallet("ethereum" in window);
-  }, []);
-
-  return hasWallet;
-}
-
 export default function Home() {
-  const { address, status, chainId } = useConnection();
-  const { connectors, connect, isPending: isConnecting } = useConnect();
-  const { disconnect } = useDisconnect();
-  const { switchChain, isPending: isSwitching } = useSwitchChain();
-  const hasInjectedWallet = useHasInjectedWallet();
+  const { session, isRestoring, signOut } = useSession();
+  const address = session?.account.address;
 
-  const isConnected = status === "connected";
-  const isWrongNetwork = isConnected && chainId !== hardhat.id;
-
-  // Reads go straight to the node over HTTP, so they work with no wallet connected.
+  // Reads go straight to the node over HTTP, so they work before anyone signs in.
   const { data: symbol } = useReadContract({ ...token, functionName: "symbol" });
   const { data: cap } = useReadContract({ ...token, functionName: "cap" });
   const { data: owner } = useReadContract({ ...token, functionName: "owner" });
@@ -56,8 +30,19 @@ export default function Home() {
     query: { enabled: Boolean(address), refetchInterval: 2000 },
   });
 
+  const { data: isRegistered } = useReadContract({
+    ...token,
+    functionName: "isRegistered",
+    args: address ? [address] : undefined,
+    query: { enabled: Boolean(address), refetchInterval: 2000 },
+  });
+
+  // The session says which role was claimed; the chain says which one is real. Only the
+  // address the contract was deployed with can act as the teacher, whatever was typed.
   const isTeacher =
     Boolean(address) && owner?.toLowerCase() === address?.toLowerCase();
+  const claimedTeacherButIsNot =
+    session?.role === "teacher" && owner !== undefined && !isTeacher;
 
   return (
     <main className="flex flex-1 flex-col items-center gap-8 p-8">
@@ -68,58 +53,28 @@ export default function Home() {
         </p>
       </header>
 
-      {hasInjectedWallet === false && (
-        <section className="max-w-sm text-center text-sm">
-          <p className="mb-2 font-medium">No wallet extension detected.</p>
-          <p className="opacity-70">
-            A wallet is only needed to send transactions. Install{" "}
-            <a
-              className="underline"
-              href="https://metamask.io/download/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              MetaMask
-            </a>{" "}
-            and reload this page.
-          </p>
-        </section>
-      )}
+      {isRestoring && <p className="text-sm opacity-70">Loading…</p>}
 
-      {hasInjectedWallet === true && !isConnected && (
-        <section className="flex flex-col items-center gap-3">
-          {connectors.map((connector) => (
-            <button
-              key={connector.uid}
-              type="button"
-              onClick={() => connect({ connector })}
-              disabled={isConnecting}
-              className="rounded border px-4 py-2 text-sm disabled:opacity-50"
-            >
-              {isConnecting ? "Connecting…" : `Connect ${connector.name}`}
-            </button>
-          ))}
-        </section>
-      )}
+      {!isRestoring && !session && <AccessScreen />}
 
-      {isConnected && (
+      {!isRestoring && session && (
         <section className="flex w-full flex-col items-center gap-6">
-          <p className="font-mono text-xs break-all opacity-70">{address}</p>
+          <div className="text-center">
+            <p className="text-sm font-medium">{session.displayName}</p>
+            <p className="font-mono text-xs break-all opacity-50">{address}</p>
+          </div>
 
-          {isWrongNetwork ? (
-            <div className="flex flex-col items-center gap-2 text-center">
-              <p className="text-sm">
-                Wrong network. CriptoClase only exists on the local chain.
+          {claimedTeacherButIsNot ? (
+            <div className="max-w-md rounded border border-red-500/50 bg-red-500/10 p-4 text-center text-sm">
+              <p className="font-medium">This passphrase is not the teacher.</p>
+              <p className="mt-1 text-xs opacity-80">
+                The contract was deployed for a different address. Check the
+                passphrase, or deploy a contract for this one:
               </p>
-              <button
-                type="button"
-                onClick={() => switchChain({ chainId: hardhat.id })}
-                disabled={isSwitching}
-                className="rounded border px-4 py-2 text-sm disabled:opacity-50"
-              >
-                {isSwitching ? "Switching…" : "Switch to the local network"}
-              </button>
+              <p className="mt-2 font-mono text-xs break-all">{address}</p>
             </div>
+          ) : session.role === "student" && isRegistered === false ? (
+            <JoinClass />
           ) : (
             <>
               <div className="flex flex-col items-center">
@@ -133,10 +88,13 @@ export default function Home() {
 
               <RewardCatalog balance={balance} />
 
+              <RedemptionHistory isTeacher={isTeacher} viewer={address} />
+
               {isTeacher && (
                 <>
                   <RewardForm />
                   <CreateRewardForm />
+                  <ClassQrCode />
                 </>
               )}
             </>
@@ -144,10 +102,10 @@ export default function Home() {
 
           <button
             type="button"
-            onClick={() => disconnect()}
+            onClick={signOut}
             className="rounded border px-4 py-2 text-sm"
           >
-            Disconnect
+            Sign out
           </button>
         </section>
       )}

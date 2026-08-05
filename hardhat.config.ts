@@ -20,10 +20,17 @@ export default defineConfig({
     },
   },
   networks: {
-    // In-memory EVM used by the test suite. No node to start, no accounts to fund.
+    // In-memory EVM used by the test suite, and the node started by `npm run node`.
+    //
+    // Gas costs nothing here. Students and teachers derive their own accounts in the
+    // browser, so those accounts start empty and there is nobody to fund them — a nonzero
+    // gas price would mean nobody could do anything on their first visit. Metering still
+    // happens (it is what guarantees a transaction terminates); only the price is zero,
+    // which is exactly how the private network this is headed for will be configured.
     hardhat: {
       type: "edr-simulated",
       chainType: "l1",
+      initialBaseFeePerGas: 0,
     },
     // Standalone JSON-RPC node started with `npm run node`. Unlike the in-memory EVM
     // above, this one outlives the process, so deployed state persists and MetaMask

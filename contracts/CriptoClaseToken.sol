@@ -4,12 +4,15 @@ pragma solidity 0.8.28;
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {ERC20Capped} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Capped.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 
 /// @title CriptoClaseToken (CCL)
 /// @notice Educational participation rewards token with an on-chain reward shop.
 ///         One CCL represents exactly one class participation validated by the teacher.
 ///         It carries no economic value and is not intended for trading on any market.
-contract CriptoClaseToken is ERC20Capped, Ownable {
+/// @dev Ownership is two-step (`Ownable2Step`): handing the class over to another teacher
+///      requires the new one to accept, so a mistyped address cannot orphan the contract.
+contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @notice An item the teacher offers in exchange for participations.
     struct Reward {
         string name;
@@ -35,9 +38,22 @@ contract CriptoClaseToken is ERC20Capped, Ownable {
         RedemptionStatus status;
     }
 
+    /// @notice A student's self-declared name, bound to the address they sign with.
+    /// @dev The name is a label for the teacher's convenience, never a credential. Anyone
+    ///      may claim any name; what identifies a student is the key they hold, and the
+    ///      prize is handed over in person, where the teacher sees who is collecting it.
+    struct Student {
+        address account;
+        string name;
+    }
+
     /// @dev Position in the array is the id. Nothing is ever removed, so ids are stable.
     Reward[] private _rewards;
     Redemption[] private _redemptions;
+    Student[] private _students;
+
+    /// @dev Kept alongside the array because the array cannot be searched cheaply.
+    mapping(address => bool) private _registered;
 
     /// @notice Rewarding zero tokens would only produce a meaningless entry in the history.
     error RewardAmountMustBePositive();
@@ -53,6 +69,9 @@ contract CriptoClaseToken is ERC20Capped, Ownable {
     error RewardOutOfStock(uint256 rewardId);
     error RedemptionNotFound(uint256 redemptionId);
     error RedemptionAlreadyFulfilled(uint256 redemptionId);
+    error StudentNameRequired();
+    error StudentAlreadyRegistered(address account);
+    error StudentNotFound(uint256 index);
 
     /// @notice Emitted when the teacher rewards a student for participating in class.
     /// @dev ERC20 already emits Transfer on mint, but that log cannot express intent.
@@ -77,6 +96,9 @@ contract CriptoClaseToken is ERC20Capped, Ownable {
         address indexed student
     );
 
+    /// @notice Emitted when a student puts a name to their address.
+    event StudentRegistered(address indexed account, string name);
+
     /// @param teacher Address that owns the contract and acts as the teacher.
     /// @param maxSupply Total participations that may ever exist. Immutable once deployed.
     constructor(
@@ -88,6 +110,31 @@ contract CriptoClaseToken is ERC20Capped, Ownable {
     /// @dev Overriding ERC20's default of 18 makes the invalid state unrepresentable.
     function decimals() public pure override returns (uint8) {
         return 0;
+    }
+
+    /// @notice Puts a name to the caller's address so the teacher can reward a person
+    ///         instead of a hex string.
+    /// @dev Deliberately open to anyone: the network itself decides who may reach this
+    ///      contract. Registering grants nothing — no tokens, no privileges — so there is
+    ///      nothing to gain by registering as somebody else.
+    ///
+    ///      A name cannot be changed afterwards. Students derive their key from their own
+    ///      name, so a different name is a different address by construction; letting the
+    ///      label drift from the key that produced it would only ever mislead the teacher.
+    /// @param name Display name, as the student typed it.
+    function register(string calldata name) external {
+        if (bytes(name).length == 0) {
+            revert StudentNameRequired();
+        }
+        if (_registered[msg.sender]) {
+            revert StudentAlreadyRegistered(msg.sender);
+        }
+
+        _registered[msg.sender] = true;
+
+        _students.push(Student({account: msg.sender, name: name}));
+
+        emit StudentRegistered(msg.sender, name);
     }
 
     /// @notice Mints tokens to a student in exchange for participating in class.
@@ -211,6 +258,27 @@ contract CriptoClaseToken is ERC20Capped, Ownable {
         redemption.status = RedemptionStatus.Fulfilled;
 
         emit RedemptionFulfilled(redemptionId, redemption.student);
+    }
+
+    /// @notice Whether an address has already put a name to itself.
+    /// @dev The dApp reads this to decide between registering and simply signing the
+    ///      student in, so a returning student is never asked to register twice.
+    function isRegistered(address account) external view returns (bool) {
+        return _registered[account];
+    }
+
+    /// @notice How many students have registered.
+    function studentCount() external view returns (uint256) {
+        return _students.length;
+    }
+
+    /// @notice Reads a single student from the class roster.
+    function getStudent(uint256 index) external view returns (Student memory) {
+        if (index >= _students.length) {
+            revert StudentNotFound(index);
+        }
+
+        return _students[index];
     }
 
     /// @notice How many rewards have ever been created.

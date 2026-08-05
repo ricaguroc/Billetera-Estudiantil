@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { isAddress } from "viem";
-import { useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { useWaitForTransactionReceipt } from "wagmi";
 
-import { token } from "@/lib/token";
+import { useRoster } from "@/lib/useRoster";
+import { useTokenWrite } from "@/lib/useTokenWrite";
 
 /**
  * Teacher-only form for rewarding a class participation.
@@ -12,32 +12,49 @@ import { token } from "@/lib/token";
  * Rendering this is not a security measure: `rewardParticipation` is `onlyOwner`, so
  * the contract rejects anyone else regardless of what the UI shows. Hiding it is a
  * usability choice, not a guarantee.
+ *
+ * The teacher picks a name rather than an address. Students derive their own accounts, so
+ * their addresses are meaningless strings nobody could match to a face — which is exactly
+ * why the contract keeps a roster.
  */
 export function RewardForm() {
-  const [student, setStudent] = useState("");
+  const { students, total, isLoading } = useRoster();
+
+  const [selected, setSelected] = useState("");
   const [amount, setAmount] = useState("1");
 
-  const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
-  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash });
+  const { write, hash, isPending, error, reset } = useTokenWrite();
+  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({
+    hash,
+  });
 
   const parsedAmount = Number(amount);
   const isValid =
-    isAddress(student) && Number.isInteger(parsedAmount) && parsedAmount > 0;
+    selected.length > 0 && Number.isInteger(parsedAmount) && parsedAmount > 0;
 
-  // Three distinct states, and conflating them is the classic dApp bug: the wallet is
-  // waiting for a signature, the network is mining, or the change is final on chain.
+  // Three distinct states, and conflating them is the classic dApp bug: the transaction is
+  // being submitted, the network is mining, or the change is final on chain.
   const isBusy = isPending || isConfirming;
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!isValid) return;
 
-    writeContract({
-      ...token,
+    write({
       functionName: "rewardParticipation",
       // CCL has 0 decimals, so the amount needs no scaling — it is a whole participation.
-      args: [student as `0x${string}`, BigInt(parsedAmount)],
+      args: [selected as `0x${string}`, BigInt(parsedAmount)],
     });
+  }
+
+  if (total === 0) {
+    return (
+      <p className="text-sm opacity-70">
+        {isLoading
+          ? "Loading the roster…"
+          : "Nobody has joined yet. Share the class QR code."}
+      </p>
+    );
   }
 
   return (
@@ -47,15 +64,21 @@ export function RewardForm() {
     >
       <h2 className="text-sm font-medium">Reward a participation</h2>
 
-      <input
-        value={student}
+      <select
+        value={selected}
         onChange={(event) => {
-          setStudent(event.target.value);
+          setSelected(event.target.value);
           reset();
         }}
-        placeholder="Student address (0x…)"
-        className="rounded border px-3 py-2 font-mono text-sm"
-      />
+        className="rounded border px-3 py-2 text-sm"
+      >
+        <option value="">Choose a student…</option>
+        {students.map((student) => (
+          <option key={student.account} value={student.account}>
+            {student.name}
+          </option>
+        ))}
+      </select>
 
       <input
         value={amount}
@@ -71,19 +94,17 @@ export function RewardForm() {
         disabled={!isValid || isBusy}
         className="rounded border px-4 py-2 text-sm disabled:opacity-50"
       >
-        {isPending
-          ? "Confirm in your wallet…"
-          : isConfirming
-            ? "Mining…"
-            : "Reward"}
+        {isPending ? "Signing…" : isConfirming ? "Mining…" : "Reward"}
       </button>
 
       {isSuccess && (
-        <p className="text-sm text-green-600">Rewarded. The balance is now on chain.</p>
+        <p className="text-sm text-green-600">
+          Rewarded. The balance is now on chain.
+        </p>
       )}
       {error && (
         <p className="text-sm break-words text-red-500">
-          {/* Wallet errors are verbose; the first line carries the actual reason. */}
+          {/* Chain errors are verbose; the first line carries the actual reason. */}
           {error.message.split("\n")[0]}
         </p>
       )}

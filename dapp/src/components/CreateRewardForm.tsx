@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { useWaitForTransactionReceipt } from "wagmi";
 
-import { token } from "@/lib/token";
+import { useTokenWrite } from "@/lib/useTokenWrite";
 
 /** Teacher-only form for adding an item to the reward catalog. */
 export function CreateRewardForm() {
@@ -11,7 +11,7 @@ export function CreateRewardForm() {
   const [cost, setCost] = useState("5");
   const [stock, setStock] = useState("1");
 
-  const { writeContract, data: hash, isPending, error } = useWriteContract();
+  const { write, hash, isPending, error } = useTokenWrite();
   const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash });
 
   const parsedCost = Number(cost);
@@ -27,8 +27,7 @@ export function CreateRewardForm() {
     event.preventDefault();
     if (!isValid) return;
 
-    writeContract({
-      ...token,
+    write({
       functionName: "createReward",
       args: [name.trim(), BigInt(parsedCost), BigInt(parsedStock)],
     });
@@ -78,11 +77,7 @@ export function CreateRewardForm() {
         disabled={!isValid || isPending || isConfirming}
         className="rounded border px-4 py-2 text-sm disabled:opacity-50"
       >
-        {isPending
-          ? "Confirm in your wallet…"
-          : isConfirming
-            ? "Mining…"
-            : "Create reward"}
+        {isPending ? "Signing…" : isConfirming ? "Mining…" : "Create reward"}
       </button>
 
       {isSuccess && <p className="text-sm text-green-600">Reward added to the catalog.</p>}
