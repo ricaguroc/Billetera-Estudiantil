@@ -11,8 +11,24 @@ export const token = {
   abi: criptoClaseTokenAbi,
 } as const;
 
-/** Mirror of the `Reward` struct returned by `getReward`. */
+/** Mirror of the `Class` struct returned by `getClass` / `getClasses`. */
+export type Class = {
+  name: string;
+  cap: bigint;
+  minted: bigint;
+  open: boolean;
+};
+
+/** Mirror of the `Student` struct returned by `getStudents`. */
+export type Student = {
+  account: Address;
+  name: string;
+  active: boolean;
+};
+
+/** Mirror of the `Reward` struct returned by `getReward` / `getRewards`. */
 export type Reward = {
+  classId: bigint;
   name: string;
   cost: bigint;
   stock: bigint;
@@ -25,10 +41,17 @@ export const RedemptionStatus = {
   Fulfilled: 1,
 } as const;
 
-/** Mirror of the `Redemption` struct returned by `getRedemption`. */
+/**
+ * Mirror of the `Redemption` struct returned by `getRedemption` / `getRedemptions`.
+ *
+ * `status` is typed as `number` rather than the narrower `0 | 1` union: Solidity enums are
+ * ABI-encoded as `uint8`, and abitype (correctly) infers that as `number`, not a literal.
+ * Compare it against `RedemptionStatus.Fulfilled` rather than switching on it.
+ */
 export type Redemption = {
+  classId: bigint;
   student: Address;
   rewardId: bigint;
   cost: bigint;
-  status: (typeof RedemptionStatus)[keyof typeof RedemptionStatus];
+  status: number;
 };

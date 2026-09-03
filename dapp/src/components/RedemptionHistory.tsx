@@ -9,12 +9,13 @@ import { useRedemptions } from "@/lib/useRedemptions";
 import { useRoster } from "@/lib/useRoster";
 import { useTokenWrite } from "@/lib/useTokenWrite";
 
-/** Enough of an address to tell two apart, for a student who never registered a name. */
+/** Enough of an address to tell two apart, for a student whose name we cannot resolve. */
 function shorten(account: Address) {
   return `${account.slice(0, 6)}…${account.slice(-4)}`;
 }
 
 type Props = {
+  classId: number;
   /** Only the owner may fulfil, so only the owner is offered the button. */
   isTeacher: boolean;
   /** The signed-in account, marked in the list so a student finds their own rows. */
@@ -22,7 +23,7 @@ type Props = {
 };
 
 /**
- * The class redemption ledger — every student sees every row.
+ * A class's redemption ledger — every student in it sees every row.
  *
  * Showing it to everyone is a decision the chain has already made: `getRedemption` is a
  * public view and the `RewardRedeemed` logs are readable by anyone with the node's URL.
@@ -30,13 +31,13 @@ type Props = {
  * that a public ledger is somehow discreet.
  *
  * The list is also where the teacher closes the loop: a redemption burns the tokens
- * immediately but the prize changes hands in the classroom, so it stays Pending until the
+ * immediately but the prize changes hands in the classroom, so it stays pending until the
  * teacher confirms delivery.
  */
-export function RedemptionHistory({ isTeacher, viewer }: Props) {
-  const { redemptions, total, isLoading } = useRedemptions();
-  const { rewards } = useCatalog();
-  const { students } = useRoster();
+export function RedemptionHistory({ classId, isTeacher, viewer }: Props) {
+  const { redemptions, total, isLoading } = useRedemptions(classId);
+  const { rewards } = useCatalog(classId);
+  const { students } = useRoster(classId);
 
   const { write, hash, isPending, error, pendingArgs } = useTokenWrite();
   const { isLoading: isConfirming } = useWaitForTransactionReceipt({ hash });
@@ -51,9 +52,9 @@ export function RedemptionHistory({ isTeacher, viewer }: Props) {
   if (total === 0) {
     return (
       <section className="flex w-full max-w-md flex-col gap-2">
-        <h2 className="text-sm font-medium">Redemption history</h2>
+        <h2 className="text-sm font-medium">Historial de canjes</h2>
         <p className="text-sm opacity-70">
-          {isLoading ? "Loading history…" : "Nothing has been redeemed yet."}
+          {isLoading ? "Cargando el historial…" : "Todavía no se canjeó nada."}
         </p>
       </section>
     );
@@ -61,7 +62,7 @@ export function RedemptionHistory({ isTeacher, viewer }: Props) {
 
   return (
     <section className="flex w-full max-w-md flex-col gap-3">
-      <h2 className="text-sm font-medium">Redemption history</h2>
+      <h2 className="text-sm font-medium">Historial de canjes</h2>
 
       <ul className="flex flex-col gap-2">
         {redemptions.map(({ id, redemption }) => {
@@ -71,11 +72,14 @@ export function RedemptionHistory({ isTeacher, viewer }: Props) {
             viewer !== undefined &&
             viewer.toLowerCase() === redemption.student.toLowerCase();
 
+          // A released seat's name is filtered out of the roster (`useRoster`), so a
+          // redemption made before the release falls back to the shortened address —
+          // the same way it would for any account no name could ever be found for.
           const studentName =
             nameOf.get(redemption.student.toLowerCase()) ?? shorten(redemption.student);
           const rewardName =
-            rewards.find((entry) => entry.id === redemption.rewardId)?.reward?.name ??
-            `Reward #${redemption.rewardId.toString()}`;
+            rewards.find((entry) => entry.id === redemption.rewardId)?.reward.name ??
+            `Recompensa #${redemption.rewardId.toString()}`;
 
           return (
             <li
@@ -85,11 +89,11 @@ export function RedemptionHistory({ isTeacher, viewer }: Props) {
               <div className="min-w-0">
                 <p className="truncate text-sm">
                   <span className="font-medium">{studentName}</span>
-                  {isViewer && <span className="opacity-60"> · you</span>}
+                  {isViewer && <span className="opacity-60"> · vos</span>}
                 </p>
                 <p className="truncate text-xs opacity-70">
                   {rewardName} · {redemption.cost.toString()} CCL ·{" "}
-                  {isFulfilled ? "delivered" : "pending"}
+                  {isFulfilled ? "entregado" : "pendiente"}
                 </p>
               </div>
 
@@ -102,7 +106,7 @@ export function RedemptionHistory({ isTeacher, viewer }: Props) {
                   disabled={isBusy}
                   className="shrink-0 rounded border px-3 py-1.5 text-sm disabled:opacity-40"
                 >
-                  {isBusy ? "…" : "Mark as delivered"}
+                  {isBusy ? "…" : "Marcar como entregado"}
                 </button>
               )}
             </li>

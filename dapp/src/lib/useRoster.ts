@@ -1,44 +1,27 @@
 "use client";
 
-import type { Address } from "viem";
-import { useReadContract, useReadContracts } from "wagmi";
+import { useReadContract } from "wagmi";
 
 import { token } from "@/lib/token";
 
-export type RosterEntry = { account: Address; name: string };
-
 /**
- * The class roster, as the students registered it.
+ * The active roster of a class.
  *
- * On-chain storage cannot be iterated, so the contract exposes a count plus an indexed
- * getter and the list is assembled here. This chain has no Multicall3 deployed, so wagmi
- * falls back to one eth_call per student — fine for a classroom, not for a university.
+ * `getStudents` returns released seats too (`active === false`), because past redemptions
+ * and rewards still point at them and a roster that forgot whom it paid would explain
+ * nothing. Every caller here — the reward form's student picker, the release action — only
+ * ever wants someone still on the roster, so this hook filters those seats out rather than
+ * making each caller repeat the check.
  */
-export function useRoster() {
-  const { data: count } = useReadContract({
+export function useRoster(classId: number | null | undefined) {
+  const { data, isLoading } = useReadContract({
     ...token,
-    functionName: "studentCount",
-    query: { refetchInterval: 4000 },
+    functionName: "getStudents",
+    args: classId !== null && classId !== undefined ? [BigInt(classId)] : undefined,
+    query: { enabled: classId !== null && classId !== undefined, refetchInterval: 4000 },
   });
 
-  const total = Number(count ?? 0n);
+  const students = (data ?? []).filter((student) => student.active);
 
-  const { data, isLoading } = useReadContracts({
-    contracts: Array.from({ length: total }, (_, index) => ({
-      ...token,
-      functionName: "getStudent" as const,
-      args: [BigInt(index)] as const,
-    })),
-    query: { enabled: total > 0, refetchInterval: 4000 },
-  });
-
-  const students = (data ?? []).flatMap((entry) =>
-    entry.status === "success"
-      ? // Dynamic contract arrays lose per-item inference, so the struct shape is
-        // asserted here against the type mirrored from the contract.
-        [entry.result as unknown as RosterEntry]
-      : [],
-  );
-
-  return { students, total, isLoading };
+  return { students, total: students.length, isLoading };
 }

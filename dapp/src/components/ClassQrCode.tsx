@@ -3,44 +3,29 @@
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 
-import { generatePassphrase } from "@/lib/passphrase";
-
-const STORAGE_KEY = "criptoclase.enrolmentKey.v1";
+type Props = { classId: number };
 
 /**
- * The link and QR code a teacher hands out to open the class.
+ * The link and QR code a teacher hands out to open a class.
  *
- * The enrolment key rides in the URL fragment, which browsers never send to a server, and
- * doubles as the salt that separates one class's derived accounts from another's. Two
- * classes with the same enrolment key would put every student with the same name into the
- * same wallet, which is why this defaults to generated words rather than something typed.
- *
- * It is not a secret the contract can enforce — nothing on chain can stay private. What
- * actually protects the system is that only the teacher may mint.
+ * The classId used to travel alongside a generated enrolment key that doubled as a secret
+ * derivation salt — anyone who read it could derive every student's account. That key is
+ * gone: a student's private key is now random and only their password unlocks it (see
+ * `keystore.ts`), so the classId left here is routing information, nothing more. It still
+ * rides in the URL fragment rather than a query string, only so an old bookmark or QR code
+ * keeps resolving — there is no longer anything in this link worth keeping out of a server
+ * log.
  */
-export function ClassQrCode() {
-  const [enrolmentKey, setEnrolmentKey] = useState("");
+export function ClassQrCode({ classId }: Props) {
   const [qr, setQr] = useState<string | null>(null);
-  const [origin, setOrigin] = useState("");
+  // Lazy initializer rather than an effect: this component only ever mounts after the
+  // teacher has signed in and picked a class, both client-side interactions, so by the
+  // time it renders `window` is always defined — there is no server-rendered version of
+  // this component for a later effect to reconcile against.
+  const [origin] = useState(() => window.location.origin + window.location.pathname);
   const [copied, setCopied] = useState(false);
 
-  // Read on the client only: the server has neither localStorage nor a location.
-  useEffect(() => {
-    setOrigin(window.location.origin + window.location.pathname);
-    setEnrolmentKey(
-      window.localStorage.getItem(STORAGE_KEY) ??
-        generatePassphrase(3).replace(/ /g, "-"),
-    );
-  }, []);
-
-  useEffect(() => {
-    if (!enrolmentKey) return;
-    window.localStorage.setItem(STORAGE_KEY, enrolmentKey);
-  }, [enrolmentKey]);
-
-  const link = origin
-    ? `${origin}#${encodeURIComponent(enrolmentKey)}`
-    : "";
+  const link = `${origin}#${classId}`;
 
   useEffect(() => {
     if (!link) return;
@@ -67,27 +52,14 @@ export function ClassQrCode() {
 
   return (
     <section className="flex w-full max-w-md flex-col gap-3 rounded border p-4">
-      <h2 className="text-sm font-medium">Class access</h2>
+      <h2 className="text-sm font-medium">Acceso a la clase</h2>
 
-      <label className="flex flex-col gap-1 text-xs opacity-70">
-        Enrolment key
-        <input
-          value={enrolmentKey}
-          onChange={(event) => setEnrolmentKey(event.target.value.trim())}
-          className="rounded border px-3 py-2 font-mono text-sm"
-        />
-      </label>
-
-      <p className="text-xs opacity-60">
-        Changing this starts a new set of student accounts. Balances already
-        earned stay with the old key.
-      </p>
-
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       {qr && (
+        // A data: URL from the `qrcode` package, not an optimizable remote asset.
+        // eslint-disable-next-line @next/next/no-img-element
         <img
           src={qr}
-          alt="QR code linking to this class"
+          alt="Código QR que lleva a esta clase"
           className="mx-auto w-56 rounded bg-white p-2"
         />
       )}
@@ -99,7 +71,7 @@ export function ClassQrCode() {
         onClick={handleCopy}
         className="rounded border px-4 py-2 text-sm"
       >
-        {copied ? "Copied" : "Copy the class link"}
+        {copied ? "Copiado" : "Copiar el enlace de la clase"}
       </button>
     </section>
   );

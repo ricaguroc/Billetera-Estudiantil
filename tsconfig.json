@@ -7,6 +7,16 @@
     "skipLibCheck": true,
     "outDir": "dist",
     "types": ["node"],
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+
+    // The test suite reaches into the dApp for the two pieces of cryptography that decide
+    // who can sign in — `identity.ts` and `keystore.ts` — because neither runs on the
+    // chain and neither fails loudly. Teaching this config the dApp's own "@/" alias is
+    // what lets those modules be imported here exactly as they are written there, instead
+    // of the source bending its imports to suit the test runner.
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./dapp/src/*"]
+    }
   }
 }

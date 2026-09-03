@@ -5,8 +5,10 @@ import { useWaitForTransactionReceipt } from "wagmi";
 import { useCatalog } from "@/lib/useCatalog";
 import { useTokenWrite } from "@/lib/useTokenWrite";
 
-export function RewardCatalog({ balance }: { balance: bigint | undefined }) {
-  const { rewards, total, isLoading } = useCatalog();
+type Props = { classId: number; balance: bigint | undefined };
+
+export function RewardCatalog({ classId, balance }: Props) {
+  const { rewards, total, isLoading } = useCatalog(classId);
 
   const { write, hash, isPending, error, pendingArgs } = useTokenWrite();
   const { isLoading: isConfirming } = useWaitForTransactionReceipt({ hash });
@@ -17,19 +19,17 @@ export function RewardCatalog({ balance }: { balance: bigint | undefined }) {
   if (total === 0) {
     return (
       <p className="text-sm opacity-70">
-        {isLoading ? "Loading catalog…" : "The catalog is empty."}
+        {isLoading ? "Cargando el catálogo…" : "El catálogo está vacío."}
       </p>
     );
   }
 
   return (
     <section className="flex w-full max-w-md flex-col gap-3">
-      <h2 className="text-sm font-medium">Reward shop</h2>
+      <h2 className="text-sm font-medium">Canje de recompensas</h2>
 
       <ul className="flex flex-col gap-2">
         {rewards.map(({ id, reward }) => {
-          if (!reward) return null;
-
           const outOfStock = reward.stock === 0n;
           const cannotAfford = balance === undefined || balance < reward.cost;
           const isBusy = pendingRewardId === id;
@@ -43,7 +43,7 @@ export function RewardCatalog({ balance }: { balance: bigint | undefined }) {
                 <p className="truncate text-sm font-medium">{reward.name}</p>
                 <p className="text-xs opacity-70">
                   {reward.cost.toString()} CCL · stock {reward.stock.toString()}
-                  {!reward.active && " · inactive"}
+                  {!reward.active && " · inactiva"}
                 </p>
               </div>
 
@@ -54,15 +54,15 @@ export function RewardCatalog({ balance }: { balance: bigint | undefined }) {
                 className="shrink-0 rounded border px-3 py-1.5 text-sm disabled:opacity-40"
                 title={
                   !reward.active
-                    ? "This reward is not available"
+                    ? "Esta recompensa no está disponible"
                     : outOfStock
-                      ? "Out of stock"
+                      ? "Sin stock"
                       : cannotAfford
-                        ? "Not enough CCL"
+                        ? "No te alcanzan los CCL"
                         : undefined
                 }
               >
-                {isBusy ? "…" : "Redeem"}
+                {isBusy ? "…" : "Canjear"}
               </button>
             </li>
           );

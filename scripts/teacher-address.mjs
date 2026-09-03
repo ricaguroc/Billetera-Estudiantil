@@ -12,6 +12,10 @@
  * IMPORTANT: the constants below MUST stay identical to `dapp/src/lib/identity.ts`.
  * If they drift, this prints an address the teacher can never sign in as, and the contract
  * ends up owned by nobody. `test/DerivationParity.ts` asserts they match.
+ *
+ * Note this file covers the TEACHER only. Students no longer derive a key from anything
+ * they type: they get a random one, encrypted under their password and published on chain
+ * (see `dapp/src/lib/keystore.ts`). There is nothing to mirror here for them.
  */
 import { pathToFileURL } from "node:url";
 
@@ -19,25 +23,14 @@ import { privateKeyToAccount } from "viem/accounts";
 
 // Keep in sync with dapp/src/lib/identity.ts
 export const ITERATIONS = 600_000;
-export const STUDENT_SALT = "criptoclase:student:v1";
 export const TEACHER_SALT = "criptoclase:teacher:v1";
 
-/** Mirror of `normalizeName` in identity.ts. */
-export function normalizeName(input) {
-  return input
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-async function deriveKey(secret, salt) {
+export async function deriveTeacherKey(passphrase) {
   const encoder = new TextEncoder();
 
   const material = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(secret),
+    encoder.encode(passphrase.trim().replace(/\s+/g, " ")),
     "PBKDF2",
     false,
     ["deriveBits"],
@@ -46,7 +39,7 @@ async function deriveKey(secret, salt) {
   const bits = await crypto.subtle.deriveBits(
     {
       name: "PBKDF2",
-      salt: encoder.encode(salt),
+      salt: encoder.encode(TEACHER_SALT),
       iterations: ITERATIONS,
       hash: "SHA-256",
     },
@@ -55,14 +48,6 @@ async function deriveKey(secret, salt) {
   );
 
   return `0x${Buffer.from(bits).toString("hex")}`;
-}
-
-export function deriveTeacherKey(passphrase) {
-  return deriveKey(passphrase.trim().replace(/\s+/g, " "), TEACHER_SALT);
-}
-
-export function deriveStudentKey(fullName, enrolmentKey) {
-  return deriveKey(`${normalizeName(fullName)}@${enrolmentKey}`, STUDENT_SALT);
 }
 
 export async function teacherAddress(passphrase) {

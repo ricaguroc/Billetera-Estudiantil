@@ -5,8 +5,10 @@ import { useWaitForTransactionReceipt } from "wagmi";
 
 import { useTokenWrite } from "@/lib/useTokenWrite";
 
-/** Teacher-only form for adding an item to the reward catalog. */
-export function CreateRewardForm() {
+type Props = { classId: number };
+
+/** Teacher-only form for adding an item to a class's reward catalog. */
+export function CreateRewardForm({ classId }: Props) {
   const [name, setName] = useState("");
   const [cost, setCost] = useState("5");
   const [stock, setStock] = useState("1");
@@ -21,7 +23,7 @@ export function CreateRewardForm() {
     Number.isInteger(parsedCost) &&
     parsedCost > 0 &&
     Number.isInteger(parsedStock) &&
-    parsedStock >= 0;
+    parsedStock > 0;
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -29,7 +31,7 @@ export function CreateRewardForm() {
 
     write({
       functionName: "createReward",
-      args: [name.trim(), BigInt(parsedCost), BigInt(parsedStock)],
+      args: [BigInt(classId), name.trim(), BigInt(parsedCost), BigInt(parsedStock)],
     });
   }
 
@@ -38,18 +40,18 @@ export function CreateRewardForm() {
       onSubmit={handleSubmit}
       className="flex w-full max-w-md flex-col gap-3 rounded border p-4"
     >
-      <h2 className="text-sm font-medium">Add a reward</h2>
+      <h2 className="text-sm font-medium">Agregar una recompensa</h2>
 
       <input
         value={name}
         onChange={(event) => setName(event.target.value)}
-        placeholder="Reward name"
+        placeholder="Nombre de la recompensa"
         className="rounded border px-3 py-2 text-sm"
       />
 
       <div className="flex gap-3">
         <label className="flex flex-1 flex-col gap-1 text-xs opacity-70">
-          Cost in CCL
+          Costo en CCL
           <input
             value={cost}
             onChange={(event) => setCost(event.target.value)}
@@ -65,7 +67,7 @@ export function CreateRewardForm() {
             value={stock}
             onChange={(event) => setStock(event.target.value)}
             type="number"
-            min={0}
+            min={1}
             step={1}
             className="rounded border px-3 py-2 text-sm"
           />
@@ -77,10 +79,12 @@ export function CreateRewardForm() {
         disabled={!isValid || isPending || isConfirming}
         className="rounded border px-4 py-2 text-sm disabled:opacity-50"
       >
-        {isPending ? "Signing…" : isConfirming ? "Mining…" : "Create reward"}
+        {isPending ? "Firmando…" : isConfirming ? "Confirmando…" : "Crear recompensa"}
       </button>
 
-      {isSuccess && <p className="text-sm text-green-600">Reward added to the catalog.</p>}
+      {isSuccess && (
+        <p className="text-sm text-green-600">Recompensa agregada al catálogo.</p>
+      )}
       {error && (
         <p className="text-sm break-words text-red-500">
           {error.message.split("\n")[0]}

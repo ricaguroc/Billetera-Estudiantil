@@ -11,6 +11,7 @@
     "node": "hardhat node --network hardhat",
     "sync:contract": "node scripts/sync-contract.mjs",
     "teacher:address": "node scripts/teacher-address.mjs",
+    "class:create": "node scripts/create-class.mjs",
     "reward": "node scripts/reward.mjs",
     "seed:shop": "node scripts/seed-shop.mjs",
     "deploy:local": "hardhat ignition deploy ignition/modules/CriptoClaseToken.ts --network localhost --parameters ignition/parameters.local.json && npm run sync:contract"

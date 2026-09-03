@@ -6,19 +6,21 @@ import { useWaitForTransactionReceipt } from "wagmi";
 import { useRoster } from "@/lib/useRoster";
 import { useTokenWrite } from "@/lib/useTokenWrite";
 
+type Props = { classId: number };
+
 /**
  * Teacher-only form for rewarding a class participation.
  *
- * Rendering this is not a security measure: `rewardParticipation` is `onlyOwner`, so
- * the contract rejects anyone else regardless of what the UI shows. Hiding it is a
- * usability choice, not a guarantee.
+ * Rendering this is not a security measure: `rewardParticipation` is `onlyOwner`, so the
+ * contract rejects anyone else regardless of what the UI shows. Hiding it is a usability
+ * choice, not a guarantee.
  *
- * The teacher picks a name rather than an address. Students derive their own accounts, so
- * their addresses are meaningless strings nobody could match to a face — which is exactly
- * why the contract keeps a roster.
+ * The teacher picks a name rather than an address. A student's address comes from a
+ * randomly generated key, so it is a meaningless string nobody could match to a face —
+ * which is exactly why the contract keeps a roster.
  */
-export function RewardForm() {
-  const { students, total, isLoading } = useRoster();
+export function RewardForm({ classId }: Props) {
+  const { students, total, isLoading } = useRoster(classId);
 
   const [selected, setSelected] = useState("");
   const [amount, setAmount] = useState("1");
@@ -43,7 +45,7 @@ export function RewardForm() {
     write({
       functionName: "rewardParticipation",
       // CCL has 0 decimals, so the amount needs no scaling — it is a whole participation.
-      args: [selected as `0x${string}`, BigInt(parsedAmount)],
+      args: [BigInt(classId), selected as `0x${string}`, BigInt(parsedAmount)],
     });
   }
 
@@ -51,8 +53,8 @@ export function RewardForm() {
     return (
       <p className="text-sm opacity-70">
         {isLoading
-          ? "Loading the roster…"
-          : "Nobody has joined yet. Share the class QR code."}
+          ? "Cargando la lista de estudiantes…"
+          : "Todavía nadie se anotó. Compartí el código QR de la clase."}
       </p>
     );
   }
@@ -62,7 +64,7 @@ export function RewardForm() {
       onSubmit={handleSubmit}
       className="flex w-full max-w-md flex-col gap-3 rounded border p-4"
     >
-      <h2 className="text-sm font-medium">Reward a participation</h2>
+      <h2 className="text-sm font-medium">Otorgar una participación</h2>
 
       <select
         value={selected}
@@ -72,7 +74,7 @@ export function RewardForm() {
         }}
         className="rounded border px-3 py-2 text-sm"
       >
-        <option value="">Choose a student…</option>
+        <option value="">Elegir un estudiante…</option>
         {students.map((student) => (
           <option key={student.account} value={student.account}>
             {student.name}
@@ -94,12 +96,12 @@ export function RewardForm() {
         disabled={!isValid || isBusy}
         className="rounded border px-4 py-2 text-sm disabled:opacity-50"
       >
-        {isPending ? "Signing…" : isConfirming ? "Mining…" : "Reward"}
+        {isPending ? "Firmando…" : isConfirming ? "Confirmando…" : "Otorgar"}
       </button>
 
       {isSuccess && (
         <p className="text-sm text-green-600">
-          Rewarded. The balance is now on chain.
+          Otorgado. El saldo ya está en la cadena.
         </p>
       )}
       {error && (

@@ -3,116 +3,272 @@
 import { useEffect, useState } from "react";
 
 import { isCompleteName } from "@/lib/identity";
+import { isAcceptablePassword, MIN_PASSWORD_LENGTH, WrongPasswordError } from "@/lib/keystore";
 import { generatePassphrase } from "@/lib/passphrase";
-import { useSession } from "@/lib/session";
+import {
+  NameAlreadyTakenError,
+  StudentNotEnrolledError,
+  useSession,
+} from "@/lib/session";
+import { useClass } from "@/lib/useClasses";
 
 /**
- * Reads the class enrolment key from the URL fragment.
+ * Reads which class this link points to from the URL fragment.
  *
- * The fragment (`#…`) is the one part of a URL browsers never send to a server, so the key
- * travels in a link the teacher shares and stops at the student's browser. It is a
- * derivation salt and a practical gate — not a secret the contract can enforce, since
- * nothing on a chain can stay private.
+ * The fragment used to carry a secret enrolment key, which is why it lived where a browser
+ * never sends it to a server. That secret is gone — a password now protects each account,
+ * so the classId here is just routing information, no more sensitive than a query string
+ * would be. It stays in the fragment anyway so an old bookmark or QR code keeps resolving.
  */
-function useEnrolmentKey() {
-  const [key, setKey] = useState<string | null>(null);
+function useClassIdFragment(): number | null | undefined {
+  const [classId, setClassId] = useState<number | null | undefined>(undefined);
 
   useEffect(() => {
-    const read = () =>
-      setKey(decodeURIComponent(window.location.hash.replace(/^#/, "")).trim());
+    const read = () => {
+      const raw = decodeURIComponent(window.location.hash.replace(/^#/, "")).trim();
+      const parsed = Number(raw);
+      setClassId(
+        raw.length > 0 && Number.isInteger(parsed) && parsed >= 0 ? parsed : null,
+      );
+    };
 
     read();
     window.addEventListener("hashchange", read);
     return () => window.removeEventListener("hashchange", read);
   }, []);
 
-  return key;
+  return classId;
 }
 
 export function AccessScreen() {
   const [mode, setMode] = useState<"student" | "teacher">("student");
+  const classId = useClassIdFragment();
 
   return (
     <section className="flex w-full max-w-md flex-col gap-6">
-      {mode === "student" ? <StudentSignIn /> : <TeacherSignIn />}
+      {mode === "student" ? <StudentAccess classId={classId} /> : <TeacherSignIn />}
 
       <button
         type="button"
         onClick={() => setMode(mode === "student" ? "teacher" : "student")}
         className="self-center text-xs underline opacity-60"
       >
-        {mode === "student" ? "I am the teacher" : "I am a student"}
+        {mode === "student" ? "Soy el/la docente" : "Soy estudiante"}
       </button>
     </section>
   );
 }
 
-function StudentSignIn() {
-  const { signInStudent } = useSession();
-  const enrolmentKey = useEnrolmentKey();
+function StudentAccess({ classId }: { classId: number | null | undefined }) {
+  // Explicit rather than inferred from whether the name looks new: a typo while signing in
+  // must read as "that name is not enrolled," never as a silent offer to start a second,
+  // empty account under a name that already exists.
+  const [wantsToEnroll, setWantsToEnroll] = useState(false);
+  const { classData, isLoading: isClassLoading, error: classError } = useClass(classId);
 
-  const [fullName, setFullName] = useState("");
-  const [isBusy, setIsBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const hasEnrolmentKey = Boolean(enrolmentKey);
-  const isValid = isCompleteName(fullName) && hasEnrolmentKey;
-
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!isValid || !enrolmentKey) return;
-
-    setIsBusy(true);
-    setError(null);
-    try {
-      await signInStudent(fullName, enrolmentKey);
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      setIsBusy(false);
-    }
+  if (classId === undefined) {
+    return <p className="text-sm opacity-70">Cargando…</p>;
   }
 
-  // `null` means the fragment has not been read yet; only complain once it has.
-  if (enrolmentKey === null) {
-    return <p className="text-sm opacity-70">Loading…</p>;
-  }
-
-  if (!hasEnrolmentKey) {
+  if (classId === null) {
     return (
       <div className="flex flex-col gap-2 text-center">
         <h1 className="text-2xl font-semibold">CriptoClase</h1>
         <p className="text-sm opacity-70">
-          Open the link your teacher shared, or scan the class QR code. It carries
-          the code that connects you to your class.
+          Necesitás el enlace o el código QR que te compartió tu docente para
+          entrar a la clase. Pedíselo si todavía no lo tenés.
+        </p>
+      </div>
+    );
+  }
+
+  // `getClass` now reverts ClassNotFound on a bad id instead of returning an empty struct,
+  // so a stale or mistyped fragment (e.g. `#999`) has to be caught here — before the name
+  // and password form ever renders, and well before it could reach `getKeystore` for a
+  // class that was never there to begin with.
+  if (isClassLoading) {
+    return <p className="text-sm opacity-70">Cargando la clase…</p>;
+  }
+
+  if (classError || !classData) {
+    return (
+      <div className="flex flex-col gap-2 text-center">
+        <h1 className="text-2xl font-semibold">CriptoClase</h1>
+        <p className="text-sm opacity-70">
+          No encontramos esa clase. Revisá el enlace con tu docente.
         </p>
       </div>
     );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <div className="text-center">
         <h1 className="text-2xl font-semibold">CriptoClase</h1>
-        <p className="text-sm opacity-70">
-          Type your name to enter. Nothing to install.
-        </p>
+        <p className="text-sm opacity-70">{classData.name}</p>
       </div>
 
+      {wantsToEnroll ? (
+        <StudentEnroll classId={classId} />
+      ) : (
+        <StudentSignIn classId={classId} />
+      )}
+
+      <button
+        type="button"
+        onClick={() => setWantsToEnroll(!wantsToEnroll)}
+        className="self-center text-xs underline opacity-60"
+      >
+        {wantsToEnroll ? "Ya tengo cuenta" : "Es mi primera vez"}
+      </button>
+    </div>
+  );
+}
+
+function StudentSignIn({ classId }: { classId: number }) {
+  const { signInStudent } = useSession();
+
+  const [fullName, setFullName] = useState("");
+  const [password, setPassword] = useState("");
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const isValid = isCompleteName(fullName) && password.length > 0;
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!isValid) return;
+
+    setIsBusy(true);
+    setError(null);
+    try {
+      await signInStudent(classId, fullName, password);
+    } catch (cause) {
+      if (cause instanceof StudentNotEnrolledError) {
+        setError(
+          "Ese nombre no está anotado en esta clase. Revisá cómo lo escribiste, o elegí «Es mi primera vez» si todavía no te anotaste.",
+        );
+      } else if (cause instanceof WrongPasswordError) {
+        setError("La contraseña no es correcta.");
+      } else {
+        setError((cause as Error).message);
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <label className="flex flex-col gap-1 text-xs opacity-70">
-        First name and surname
+        Nombre y apellido
         <input
           value={fullName}
           onChange={(event) => setFullName(event.target.value)}
-          placeholder="Juan Perez"
+          placeholder="Juan Pérez"
           autoComplete="name"
           className="rounded border px-3 py-2 text-base"
         />
       </label>
 
+      <label className="flex flex-col gap-1 text-xs opacity-70">
+        Contraseña
+        <input
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          type="password"
+          autoComplete="current-password"
+          className="rounded border px-3 py-2 text-base"
+        />
+      </label>
+
+      <button
+        type="submit"
+        disabled={!isValid || isBusy}
+        className="rounded border px-4 py-2 text-sm disabled:opacity-50"
+      >
+        {isBusy ? "Ingresando…" : "Ingresar"}
+      </button>
+
+      {error && <p className="text-sm break-words text-red-500">{error}</p>}
+    </form>
+  );
+}
+
+function StudentEnroll({ classId }: { classId: number }) {
+  const { enrollStudent } = useSession();
+
+  const [fullName, setFullName] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const passwordsMatch = password.length > 0 && password === confirmPassword;
+  const isValid =
+    isCompleteName(fullName) && isAcceptablePassword(password) && passwordsMatch;
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!isValid) return;
+
+    setIsBusy(true);
+    setError(null);
+    try {
+      await enrollStudent(classId, fullName, password);
+    } catch (cause) {
+      if (cause instanceof NameAlreadyTakenError) {
+        setError(
+          "Ese nombre ya está anotado en esta clase. Si es tuyo, elegí «Ya tengo cuenta».",
+        );
+      } else {
+        setError((cause as Error).message);
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <label className="flex flex-col gap-1 text-xs opacity-70">
+        Nombre y apellido
+        <input
+          value={fullName}
+          onChange={(event) => setFullName(event.target.value)}
+          placeholder="Juan Pérez"
+          autoComplete="name"
+          className="rounded border px-3 py-2 text-base"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1 text-xs opacity-70">
+        Contraseña
+        <input
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          type="password"
+          autoComplete="new-password"
+          className="rounded border px-3 py-2 text-base"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1 text-xs opacity-70">
+        Repetir contraseña
+        <input
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          type="password"
+          autoComplete="new-password"
+          className="rounded border px-3 py-2 text-base"
+        />
+      </label>
+
       <p className="text-xs opacity-60">
-        Always type it the same way. Accents and capitals do not matter, but a
-        different name is a different account.
+        No hay forma de recuperar la contraseña: nadie puede leerla, ni siquiera
+        el/la docente. Si la olvidás, el/la docente va a tener que liberar tu
+        nombre y vas a tener que anotarte de nuevo — y pedir que te repongan los
+        puntos ganados hasta ese momento.
       </p>
 
       <button
@@ -120,13 +276,22 @@ function StudentSignIn() {
         disabled={!isValid || isBusy}
         className="rounded border px-4 py-2 text-sm disabled:opacity-50"
       >
-        {isBusy ? "Preparing your account…" : "Enter"}
+        {isBusy ? "Preparando tu cuenta…" : "Crear cuenta"}
       </button>
 
       {fullName.length > 0 && !isCompleteName(fullName) && (
         <p className="text-xs opacity-60">
-          Both names are needed — two students can share a surname.
+          Hacen falta nombre y apellido — dos estudiantes pueden compartir un
+          apellido.
         </p>
+      )}
+      {password.length > 0 && !isAcceptablePassword(password) && (
+        <p className="text-xs opacity-60">
+          La contraseña debe tener al menos {MIN_PASSWORD_LENGTH} caracteres.
+        </p>
+      )}
+      {confirmPassword.length > 0 && !passwordsMatch && (
+        <p className="text-xs opacity-60">Las contraseñas no coinciden.</p>
       )}
 
       {error && <p className="text-sm break-words text-red-500">{error}</p>}
@@ -168,14 +333,15 @@ function TeacherSignIn() {
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <div className="text-center">
-        <h1 className="text-2xl font-semibold">Teacher</h1>
+        <h1 className="text-2xl font-semibold">Docente</h1>
         <p className="text-sm opacity-70">
-          Your passphrase is your key. It is not stored anywhere but on your paper.
+          Tu frase es tu clave. No queda guardada en ningún lado más que en tu
+          papel.
         </p>
       </div>
 
       <label className="flex flex-col gap-1 text-xs opacity-70">
-        Passphrase
+        Frase
         <textarea
           value={passphrase}
           onChange={(event) => {
@@ -183,17 +349,18 @@ function TeacherSignIn() {
             setGenerated(null);
           }}
           rows={3}
-          placeholder="ten words"
+          placeholder="diez palabras"
           className="rounded border px-3 py-2 font-mono text-sm"
         />
       </label>
 
       {generated && (
         <div className="flex flex-col gap-2 rounded border border-amber-500/50 bg-amber-500/10 p-3">
-          <p className="text-sm font-medium">Write these words down now.</p>
+          <p className="text-sm font-medium">Anotá estas palabras ahora.</p>
           <p className="text-xs opacity-80">
-            There is no way to reset them. Lose them and the class contract is
-            unrecoverable — nobody can award or approve anything ever again.
+            No hay forma de recuperarlas. Si se pierden, el contrato de la clase
+            queda sin quien lo administre — nadie va a poder otorgar ni aprobar
+            nada nunca más.
           </p>
           <label className="flex items-center gap-2 text-xs">
             <input
@@ -201,7 +368,7 @@ function TeacherSignIn() {
               checked={hasWrittenDown}
               onChange={(event) => setHasWrittenDown(event.target.checked)}
             />
-            I wrote them down on paper.
+            Las anoté en papel.
           </label>
         </div>
       )}
@@ -215,7 +382,7 @@ function TeacherSignIn() {
         }
         className="rounded border px-4 py-2 text-sm disabled:opacity-50"
       >
-        {isBusy ? "Deriving your key…" : "Enter"}
+        {isBusy ? "Derivando tu clave…" : "Ingresar"}
       </button>
 
       <button
@@ -223,7 +390,7 @@ function TeacherSignIn() {
         onClick={handleGenerate}
         className="text-xs underline opacity-60"
       >
-        Generate a new passphrase
+        Generar una frase nueva
       </button>
 
       {error && <p className="text-sm break-words text-red-500">{error}</p>}
