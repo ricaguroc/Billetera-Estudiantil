@@ -3,6 +3,9 @@
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 
+import { slugify } from "@/lib/identity";
+import { useClass } from "@/lib/useClasses";
+
 type Props = { classId: number };
 
 /**
@@ -25,7 +28,13 @@ export function ClassQrCode({ classId }: Props) {
   const [origin] = useState(() => window.location.origin + window.location.pathname);
   const [copied, setCopied] = useState(false);
 
-  const link = `${origin}#${classId}`;
+  const { classData } = useClass(classId);
+
+  // The link carries the class name, resolved back to this class on the way in (names are
+  // unique, enforced on chain). Until the name loads, fall back to the id — also valid,
+  // since a purely numeric fragment is accepted as an id directly.
+  const slug = classData ? slugify(classData.name) : "";
+  const link = `${origin}#${slug || classId}`;
 
   useEffect(() => {
     if (!link) return;

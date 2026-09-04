@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { network } from "hardhat";
-import { keccak256, toBytes, toHex } from "viem";
+import { getAddress, keccak256, toBytes, toHex } from "viem";
 
 const MAX_SUPPLY = 1000n;
 const BLOB = toHex(toBytes("encrypted-key-blob-v1"));
+const CODE = "colegio-2026";
+const CODE_HASH = keccak256(toBytes(CODE));
+const TEACHER_NAME = "Ana Docente";
 
 function nameHash(name: string) {
   return keccak256(toBytes(name));
@@ -23,10 +26,13 @@ describe("CriptoClaseToken classes", async function () {
   const [teacher, student, otherStudent] = await viem.getWalletClients();
 
   async function deployToken(maxSupply: bigint = MAX_SUPPLY) {
-    return viem.deployContract("CriptoClaseToken", [
+    const token = await viem.deployContract("CriptoClaseToken", [
       teacher.account.address,
       maxSupply,
     ]);
+    // The deployer is the admin; enabling one invite code lets a teacher open a class.
+    await token.write.setClassCode([CODE_HASH, true]);
+    return token;
   }
 
   async function enroll(
@@ -44,7 +50,7 @@ describe("CriptoClaseToken classes", async function () {
     it("opens a class with the requested name and cap", async function () {
       const token = await deployToken();
 
-      await token.write.createClass(["3ro B - Matematica", 50n]);
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
       assert.equal(await token.read.classCount(), 1n);
 
@@ -58,8 +64,8 @@ describe("CriptoClaseToken classes", async function () {
     it("assigns ids in creation order and keeps them stable", async function () {
       const token = await deployToken();
 
-      await token.write.createClass(["Class A", 10n]);
-      await token.write.createClass(["Class B", 20n]);
+      await token.write.createClass(["Class A", 10n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(["Class B", 20n, CODE, keccak256(toBytes("Class B")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
       const classes = await token.read.getClasses();
       assert.equal(classes.length, 2);
@@ -71,22 +77,52 @@ describe("CriptoClaseToken classes", async function () {
       const token = await deployToken();
 
       await viem.assertions.emitWithArgs(
-        token.write.createClass(["3ro B - Matematica", 50n]),
+        token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]),
         token,
         "ClassCreated",
-        [0n, "3ro B - Matematica", 50n],
+        [0n, getAddress(teacher.account.address), "3ro B - Matematica", 50n],
       );
     });
 
-    it("only lets the teacher open a class", async function () {
+    it("rejects opening a class without a valid invite code", async function () {
       const token = await deployToken();
 
       await viem.assertions.revertWithCustomError(
-        token.write.createClass(["3ro B - Matematica", 50n], {
-          account: student.account,
-        }),
+        token.write.createClass([
+          "3ro B - Matematica",
+          50n,
+          "wrong-code",
+          keccak256(toBytes("3ro B - Matematica")),
+          nameHash(TEACHER_NAME),
+          TEACHER_NAME,
+          BLOB,
+        ]),
         token,
-        "OwnableUnauthorizedAccount",
+        "InvalidClassCode",
+      );
+    });
+
+    it("lets anyone with the code open a class and makes them its teacher", async function () {
+      const token = await deployToken();
+
+      // No special role required — the invite code is the only gate. Whoever opens the
+      // class becomes its teacher, so a non-admin account like `student` can now do this.
+      await token.write.createClass(
+        [
+          "3ro B - Matematica",
+          50n,
+          CODE,
+          keccak256(toBytes("3ro B - Matematica")),
+          nameHash("Otra Docente"),
+          "Otra Docente",
+          BLOB,
+        ],
+        { account: student.account },
+      );
+
+      assert.equal(
+        getAddress(await token.read.teacherOf([0n])),
+        getAddress(student.account.address),
       );
     });
 
@@ -94,7 +130,7 @@ describe("CriptoClaseToken classes", async function () {
       const token = await deployToken();
 
       await viem.assertions.revertWithCustomError(
-        token.write.createClass(["", 50n]),
+        token.write.createClass(["", 50n, CODE, keccak256(toBytes("")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]),
         token,
         "ClassNameRequired",
       );
@@ -104,9 +140,41 @@ describe("CriptoClaseToken classes", async function () {
       const token = await deployToken();
 
       await viem.assertions.revertWithCustomError(
-        token.write.createClass(["3ro B - Matematica", 0n]),
+        token.write.createClass(["3ro B - Matematica", 0n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]),
         token,
         "ClassCapMustBePositive",
+      );
+    });
+
+    it("rejects a second class that reuses a name hash, so a link resolves to one class", async function () {
+      const token = await deployToken();
+      const takenName = keccak256(toBytes("3ro-b-matematica"));
+
+      await token.write.createClass(["3ro B", 50n, CODE, takenName, nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+
+      // A different teacher, a different display name — but the same slugged name hash.
+      await viem.assertions.revertWithCustomError(
+        token.write.createClass(["3ro B otra", 50n, CODE, takenName, nameHash("Otro Doc"), "Otro Doc", BLOB], {
+          account: student.account,
+        }),
+        token,
+        "ClassNameAlreadyTaken",
+      );
+    });
+
+    it("resolves a class name hash back to its id, and reports an unknown name as absent", async function () {
+      const token = await deployToken();
+      const nameA = keccak256(toBytes("class-a"));
+      const nameB = keccak256(toBytes("class-b"));
+
+      await token.write.createClass(["Class A", 10n, CODE, nameA, nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(["Class B", 10n, CODE, nameB, nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+
+      assert.deepEqual(await token.read.classByNameHash([nameA]), [true, 0n]);
+      assert.deepEqual(await token.read.classByNameHash([nameB]), [true, 1n]);
+      assert.deepEqual(
+        await token.read.classByNameHash([keccak256(toBytes("does-not-exist"))]),
+        [false, 0n],
       );
     });
   });
@@ -114,7 +182,7 @@ describe("CriptoClaseToken classes", async function () {
   describe("opening and closing a class", function () {
     it("stops new enrolment once a class is closed", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 50n]);
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
       await token.write.setClassOpen([0n, false]);
 
@@ -129,7 +197,7 @@ describe("CriptoClaseToken classes", async function () {
 
     it("lets enrolment resume once the class reopens", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 50n]);
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await token.write.setClassOpen([0n, false]);
 
       await token.write.setClassOpen([0n, true]);
@@ -143,7 +211,7 @@ describe("CriptoClaseToken classes", async function () {
 
     it("announces the change so the front end can reflect it", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 50n]);
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
       await viem.assertions.emitWithArgs(
         token.write.setClassOpen([0n, false]),
@@ -155,18 +223,18 @@ describe("CriptoClaseToken classes", async function () {
 
     it("only lets the teacher open or close a class", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 50n]);
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
       await viem.assertions.revertWithCustomError(
         token.write.setClassOpen([0n, false], { account: student.account }),
         token,
-        "OwnableUnauthorizedAccount",
+        "NotClassTeacher",
       );
     });
 
     it("does not freeze a class that is already closed: enrolled students keep earning and redeeming", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 50n]);
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await enroll(token, 0n, student.account, "Juan Perez");
       await token.write.createReward([0n, "Bonus", 5n, 1n]);
 
@@ -283,7 +351,7 @@ describe("CriptoClaseToken classes", async function () {
   describe("per-class supply cap", function () {
     it("mints up to the cap and rejects the next unit", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 5n]);
+      await token.write.createClass(["3ro B - Matematica", 5n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await enroll(token, 0n, student.account, "Juan Perez");
 
       await token.write.rewardParticipation([0n, student.account.address, 5n]);
@@ -301,7 +369,7 @@ describe("CriptoClaseToken classes", async function () {
       // when a redemption burns tokens, so a class that hit its cap stays capped even
       // after every token it ever issued has been spent back out of existence.
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 2n]);
+      await token.write.createClass(["3ro B - Matematica", 2n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await enroll(token, 0n, student.account, "Juan Perez");
       await token.write.createReward([0n, "Bonus", 2n, 1n]);
 
@@ -320,8 +388,8 @@ describe("CriptoClaseToken classes", async function () {
 
     it("keeps each class's cap independent of the others", async function () {
       const token = await deployToken();
-      await token.write.createClass(["Class A", 1n]);
-      await token.write.createClass(["Class B", 5n]);
+      await token.write.createClass(["Class A", 1n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(["Class B", 5n, CODE, keccak256(toBytes("Class B")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await enroll(token, 0n, student.account, "Student A");
       await enroll(token, 1n, otherStudent.account, "Student B");
 

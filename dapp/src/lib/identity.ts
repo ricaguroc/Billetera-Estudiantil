@@ -1,5 +1,3 @@
-import { bytesToHex, type Hex } from "viem";
-
 /**
  * Identity in an app with no server and no login.
  *
@@ -8,45 +6,25 @@ import { bytesToHex, type Hex } from "viem";
  * produces one is a private key. So the question is never "is this password right", it is
  * "how does this person come to hold their key".
  *
- * Two answers live in this codebase, and the difference between them is deliberate:
+ * Both roles now answer it the same way: the key is generated at random in the browser and
+ * encrypted under a password the person chooses, with the ciphertext published on chain.
+ * See `keystore.ts`. A teacher used to be the exception — their key was *derived* from a
+ * ten-word passphrase, because the one global owner could mint without limit and a weak
+ * secret would have handed an attacker the whole system. That is no longer true: teaching
+ * is scoped per class, so a stolen teacher key can do only what one class's cap allows, and
+ * a password the teacher can actually change is worth more than a passphrase they can only
+ * lose.
  *
- *   Teacher — the key is *derived*, right here, from a high-entropy passphrase this app
- *   generates and nobody else knows. It has to be high-entropy: the teacher owns the
- *   contract and can mint without limit, this derivation is public, and the owner's
- *   address is written on chain, so candidate passphrases can be ground through offline.
- *   Ten generated words is what makes that race unwinnable. There is nothing to publish
- *   and nothing to store — the passphrase alone reproduces the key on any device.
- *
- *   Student — the key is *generated at random* and then encrypted under a password the
- *   student chooses, with the ciphertext published on chain. See `keystore.ts`, which
- *   explains at length why a student's key is not derived the way the teacher's is.
- *
- * The teacher can be trusted with ten random words on paper. A class of teenagers cannot,
- * and a password they can actually change is worth more to them than one they cannot.
+ * What remains here is name handling — the small, shared rules for turning what someone
+ * typed into the canonical form the roster is keyed by.
  */
-
-/**
- * PBKDF2 rounds for the teacher's passphrase. The cost is paid once per sign-in and is
- * what makes grinding candidate passphrases expensive.
- */
-const ITERATIONS = 600_000;
-
-/**
- * A constant rather than a secret — its job is domain separation, so a teacher passphrase
- * can never collide with a key derived anywhere else in the system.
- */
-const TEACHER_SALT = "criptoclase:teacher:v1";
 
 /**
  * Reduces a typed name to a single canonical form.
  *
- * This function is load-bearing. A student who types "Pérez" one week and "perez" the next
- * must land on the same keystore, or they are told their name is free and offered a brand
- * new account — with none of their participations in it, and no error to explain why.
- * Case, accents and stray spacing are all removed for that reason.
- *
- * `NFD` splits accented characters into a base letter plus a combining mark, which the
- * following replace then strips — "é" becomes "e".
+ * Accents stripped, case folded, and runs of whitespace collapsed, so "José  Pérez" and
+ * "jose perez" resolve to the same seat. The digest of this is what the contract stores as
+ * a keystore's index; it never sees the name itself.
  */
 export function normalizeName(input: string): string {
   return input
@@ -58,44 +36,25 @@ export function normalizeName(input: string): string {
 }
 
 /**
- * Whether a student typed enough to identify themselves: a first name and a surname.
+ * Whether someone typed enough to identify themselves: a first name and a surname.
  *
- * Two students who normalize to the same name compete for one seat on the roster — the
- * first to enrol takes it and the second is turned away — so the form insists on both.
+ * Two people who normalize to the same name compete for one seat — the first to take it
+ * wins and the second is turned away — so the form insists on both.
  */
 export function isCompleteName(input: string): boolean {
   return normalizeName(input).split(" ").filter(Boolean).length >= 2;
 }
 
 /**
- * The key a teacher reaches with their passphrase.
+ * Turns a class name into a URL-safe slug — the form a class link carries.
  *
- * Not tied to any class: the same passphrase produces the same teacher across every class
- * they run. Whitespace is collapsed so a stray double space between words is forgiven.
+ * Builds on `normalizeName` (lowercase, accents stripped, spacing collapsed) and then swaps
+ * every remaining run of non-alphanumerics for a single hyphen. This is the canonical name
+ * form: the contract enforces uniqueness on its hash, so "3ro B" and "3ro  b" — which slug
+ * to the same thing and would share a link — are correctly treated as the same name.
  */
-export async function deriveTeacherKey(passphrase: string): Promise<Hex> {
-  const encoder = new TextEncoder();
-
-  const material = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(passphrase.trim().replace(/\s+/g, " ")),
-    "PBKDF2",
-    false,
-    ["deriveBits"],
-  );
-
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      salt: encoder.encode(TEACHER_SALT),
-      iterations: ITERATIONS,
-      hash: "SHA-256",
-    },
-    material,
-    // A secp256k1 private key is 32 bytes. Values outside the curve's order would be
-    // invalid, but the odds of landing on one are around 1 in 2^128 — not worth handling.
-    256,
-  );
-
-  return bytesToHex(new Uint8Array(bits));
+export function slugify(name: string): string {
+  return normalizeName(name)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }

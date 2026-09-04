@@ -6,7 +6,7 @@
  * The local node keeps no state on disk: restart it, redeploy, and this value changes.
  */
 export const criptoClaseTokenAddress =
-  "0x5FbDB2315678afecb367f032d93F642f64180aa3" as const;
+  "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9" as const;
 
 /**
  * The contract's ABI: the description viem needs to turn a call like
@@ -21,7 +21,7 @@ export const criptoClaseTokenAbi = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "teacher",
+        "name": "admin",
         "type": "address"
       },
       {
@@ -84,6 +84,17 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "ClassClosed",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "classNameHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "ClassNameAlreadyTaken",
     "type": "error"
   },
   {
@@ -216,6 +227,11 @@ export const criptoClaseTokenAbi = [
     "type": "error"
   },
   {
+    "inputs": [],
+    "name": "InvalidClassCode",
+    "type": "error"
+  },
+  {
     "inputs": [
       {
         "internalType": "uint256",
@@ -229,6 +245,22 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "NameAlreadyTaken",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      },
+      {
+        "internalType": "address",
+        "name": "caller",
+        "type": "address"
+      }
+    ],
+    "name": "NotClassTeacher",
     "type": "error"
   },
   {
@@ -266,6 +298,22 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "NotSeatOwner",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "nameHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "address",
+        "name": "caller",
+        "type": "address"
+      }
+    ],
+    "name": "NotTeacherKeystoreOwner",
     "type": "error"
   },
   {
@@ -408,6 +456,38 @@ export const criptoClaseTokenAbi = [
     "type": "error"
   },
   {
+    "inputs": [],
+    "name": "TeacherKeystoreRequired",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "nameHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "TeacherNameAlreadyTaken",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "TeacherNameRequired",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "nameHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "TeacherNotFound",
+    "type": "error"
+  },
+  {
     "anonymous": false,
     "inputs": [
       {
@@ -437,9 +517,34 @@ export const criptoClaseTokenAbi = [
     "inputs": [
       {
         "indexed": true,
+        "internalType": "bytes32",
+        "name": "codeHash",
+        "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "bool",
+        "name": "enabled",
+        "type": "bool"
+      }
+    ],
+    "name": "ClassCodeChanged",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
         "internalType": "uint256",
         "name": "classId",
         "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "teacher",
+        "type": "address"
       },
       {
         "indexed": false,
@@ -725,6 +830,38 @@ export const criptoClaseTokenAbi = [
     "inputs": [
       {
         "indexed": true,
+        "internalType": "bytes32",
+        "name": "nameHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "TeacherKeystoreUpdated",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "teacher",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "nameHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "TeacherRegistered",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
         "internalType": "address",
         "name": "from",
         "type": "address"
@@ -833,6 +970,30 @@ export const criptoClaseTokenAbi = [
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "classNameHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "classByNameHash",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "exists",
+        "type": "bool"
+      },
+      {
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "classCount",
     "outputs": [
@@ -856,6 +1017,31 @@ export const criptoClaseTokenAbi = [
         "internalType": "uint256",
         "name": "cap",
         "type": "uint256"
+      },
+      {
+        "internalType": "string",
+        "name": "code",
+        "type": "string"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "classNameHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "teacherNameHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "string",
+        "name": "teacherName",
+        "type": "string"
+      },
+      {
+        "internalType": "bytes",
+        "name": "teacherBlob",
+        "type": "bytes"
       }
     ],
     "name": "createClass",
@@ -1027,6 +1213,52 @@ export const criptoClaseTokenAbi = [
         ],
         "internalType": "struct CriptoClaseToken.Class[]",
         "name": "",
+        "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "teacher",
+        "type": "address"
+      }
+    ],
+    "name": "getClassesOf",
+    "outputs": [
+      {
+        "internalType": "uint256[]",
+        "name": "ids",
+        "type": "uint256[]"
+      },
+      {
+        "components": [
+          {
+            "internalType": "string",
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "internalType": "uint256",
+            "name": "cap",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "minted",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "open",
+            "type": "bool"
+          }
+        ],
+        "internalType": "struct CriptoClaseToken.Class[]",
+        "name": "classes",
         "type": "tuple[]"
       }
     ],
@@ -1312,6 +1544,61 @@ export const criptoClaseTokenAbi = [
   {
     "inputs": [
       {
+        "internalType": "bytes32",
+        "name": "nameHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "getTeacherKeystore",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "bool",
+            "name": "exists",
+            "type": "bool"
+          },
+          {
+            "internalType": "address",
+            "name": "account",
+            "type": "address"
+          },
+          {
+            "internalType": "bytes",
+            "name": "blob",
+            "type": "bytes"
+          }
+        ],
+        "internalType": "struct CriptoClaseToken.TeacherKeystore",
+        "name": "",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "codeHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "isClassCodeEnabled",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "uint256",
         "name": "classId",
         "type": "uint256"
@@ -1468,6 +1755,24 @@ export const criptoClaseTokenAbi = [
   {
     "inputs": [
       {
+        "internalType": "bytes32",
+        "name": "codeHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bool",
+        "name": "enabled",
+        "type": "bool"
+      }
+    ],
+    "name": "setClassCode",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "uint256",
         "name": "classId",
         "type": "uint256"
@@ -1509,6 +1814,25 @@ export const criptoClaseTokenAbi = [
         "internalType": "string",
         "name": "",
         "type": "string"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      }
+    ],
+    "name": "teacherOf",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
       }
     ],
     "stateMutability": "view",
@@ -1612,6 +1936,24 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "updateKeystore",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "nameHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes",
+        "name": "blob",
+        "type": "bytes"
+      }
+    ],
+    "name": "updateTeacherKeystore",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

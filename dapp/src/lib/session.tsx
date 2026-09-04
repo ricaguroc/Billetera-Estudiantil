@@ -13,6 +13,8 @@ import {
   createPublicClient,
   createWalletClient,
   http,
+  keccak256,
+  toBytes,
   type Hex,
   type PrivateKeyAccount,
   type WalletClient,
@@ -20,8 +22,8 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { hardhat } from "viem/chains";
 
-import { deriveTeacherKey } from "@/lib/identity";
 import {
+  classNameHash,
   createKeystore,
   nameHash as hashName,
   rekeyKeystore,
@@ -42,17 +44,26 @@ export type Session = {
    * alternative is asking a teenager to retype a password on every page load.
    */
   privateKey: Hex;
-  /** The name the student typed, as they typed it. "Docente" for the teacher. */
+  /** The name the person typed, as they typed it — for a student and a teacher alike. */
   displayName: string;
   /** The class this session belongs to. `null` for the teacher, who spans every class. */
   classId: number | null;
-  /** Index of the student's keystore on chain. `null` for the teacher, who publishes none. */
+  /**
+   * Index of this account's keystore on chain. A student's is scoped to their class; a
+   * teacher's is global. `null` only in the brief window before a name has been chosen.
+   */
   nameHash: Hex | null;
   /**
    * Set only between generating a brand new account and getting it on chain. `JoinClass`
-   * reads it, publishes it, and it is never seen again.
+   * (student) and `CreateClass` (teacher) read it, publish it, and it is never seen again.
    */
   pendingKeystore: Hex | null;
+  /**
+   * A class a brand new teacher is about to open, held between generating their key and
+   * the `createClass` transaction that both registers them and opens the class. `null`
+   * for everyone else. `CreateClass` reads it and clears it once the class is on chain.
+   */
+  pendingClass: { code: string; name: string; cap: number } | null;
 };
 
 type StoredSession = {
@@ -86,6 +97,38 @@ export class NameAlreadyTakenError extends Error {
   }
 }
 
+/** Thrown when a teacher tries to sign in under a name that was never registered. */
+export class TeacherNotRegisteredError extends Error {
+  constructor() {
+    super("Ese nombre de docente todavía no tiene una cuenta.");
+    this.name = "TeacherNotRegisteredError";
+  }
+}
+
+/** Thrown when a new teacher picks a name another teacher already holds. */
+export class TeacherNameTakenError extends Error {
+  constructor() {
+    super("Ese nombre de docente ya está en uso.");
+    this.name = "TeacherNameTakenError";
+  }
+}
+
+/** Thrown when the invite code a teacher offers is not one the admin has enabled. */
+export class InvalidClassCodeError extends Error {
+  constructor() {
+    super("El código de la clase no es válido.");
+    this.name = "InvalidClassCodeError";
+  }
+}
+
+/** Thrown when a class name is already taken by another class (names are globally unique). */
+export class ClassNameTakenError extends Error {
+  constructor() {
+    super("Ya existe una clase con ese nombre.");
+    this.name = "ClassNameTakenError";
+  }
+}
+
 type SessionContextValue = {
   session: Session | null;
   /** True while the stored session is still being read; never true during SSR. */
@@ -106,7 +149,21 @@ type SessionContextValue = {
   clearPendingKeystore(): void;
   /** Re-encrypts the current key under a new password. Returns the blob to publish. */
   changePassword(newPassword: string): Promise<Hex>;
-  signInTeacher(passphrase: string): Promise<Session>;
+  /** Opens an existing teacher account: reads its keystore from the chain and decrypts it. */
+  signInTeacher(fullName: string, password: string): Promise<Session>;
+  /**
+   * Creates a brand new teacher account and stages the class they are about to open. The
+   * caller must then submit `createClass` with `pendingKeystore` and `pendingClass`.
+   */
+  registerTeacherClass(
+    fullName: string,
+    password: string,
+    code: string,
+    className: string,
+    cap: number,
+  ): Promise<Session>;
+  /** Marks the staged class as opened, so `CreateClass` stops resubmitting it. */
+  clearPendingClass(): void;
   signOut(): void;
 };
 
@@ -153,6 +210,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           ...parsed,
           account: privateKeyToAccount(parsed.privateKey),
           pendingKeystore: null,
+          pendingClass: null,
         });
       }
     } catch {
@@ -212,6 +270,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         classId,
         nameHash,
         pendingKeystore: null,
+        pendingClass: null,
       });
     },
     [remember],
@@ -242,6 +301,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         classId,
         nameHash,
         pendingKeystore: blob,
+        pendingClass: null,
       });
     },
     [remember],
@@ -250,6 +310,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const clearPendingKeystore = useCallback(() => {
     setSession((current) =>
       current ? { ...current, pendingKeystore: null } : current,
+    );
+  }, []);
+
+  const clearPendingClass = useCallback(() => {
+    setSession((current) =>
+      current ? { ...current, pendingClass: null } : current,
     );
   }, []);
 
@@ -267,16 +333,94 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const signInTeacher = useCallback(
-    async (passphrase: string) => {
-      const privateKey = await deriveTeacherKey(passphrase);
+    async (fullName: string, password: string) => {
+      const nameHash = hashName(fullName);
+
+      const keystore = await publicClient.readContract({
+        ...token,
+        functionName: "getTeacherKeystore",
+        args: [nameHash],
+      });
+
+      if (!keystore.exists) {
+        throw new TeacherNotRegisteredError();
+      }
+
+      // Throws WrongPasswordError on a bad password: AES-GCM authenticates, so a wrong
+      // password fails to decrypt rather than yielding a plausible-looking wrong key.
+      const privateKey = await unlockKeystore(keystore.blob, password);
 
       return remember({
         role: "teacher",
         privateKey,
-        displayName: "Docente",
+        displayName: fullName.trim(),
         classId: null,
-        nameHash: null,
+        nameHash,
         pendingKeystore: null,
+        pendingClass: null,
+      });
+    },
+    [remember],
+  );
+
+  const registerTeacherClass = useCallback(
+    async (
+      fullName: string,
+      password: string,
+      code: string,
+      className: string,
+      cap: number,
+    ) => {
+      const nameHash = hashName(fullName);
+
+      // Verified before anything is committed. The `createClass` transaction checks the
+      // code too, but catching it here keeps a teacher from being staged into a class whose
+      // transaction can only revert — and from being stranded signed in with nothing to run.
+      const codeEnabled = await publicClient.readContract({
+        ...token,
+        functionName: "isClassCodeEnabled",
+        args: [keccak256(toBytes(code))],
+      });
+
+      if (!codeEnabled) {
+        throw new InvalidClassCodeError();
+      }
+
+      // The class name must be free too — names are globally unique so a link can carry
+      // one. Checked here so the teacher is never staged into a class whose transaction can
+      // only revert. `createClass` enforces it again on chain.
+      const [classNameTaken] = await publicClient.readContract({
+        ...token,
+        functionName: "classByNameHash",
+        args: [classNameHash(className)],
+      });
+
+      if (classNameTaken) {
+        throw new ClassNameTakenError();
+      }
+
+      // Rejected here as well as in the contract, so a teacher picking a taken name gets a
+      // sentence instead of a raw revert after they have already chosen a password.
+      const existing = await publicClient.readContract({
+        ...token,
+        functionName: "getTeacherKeystore",
+        args: [nameHash],
+      });
+
+      if (existing.exists) {
+        throw new TeacherNameTakenError();
+      }
+
+      const { privateKey, blob } = await createKeystore(password);
+
+      return remember({
+        role: "teacher",
+        privateKey,
+        displayName: fullName.trim(),
+        classId: null,
+        nameHash,
+        pendingKeystore: blob,
+        pendingClass: { code, name: className.trim(), cap },
       });
     },
     [remember],
@@ -296,6 +440,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearPendingKeystore,
       changePassword,
       signInTeacher,
+      registerTeacherClass,
+      clearPendingClass,
       signOut,
     }),
     [
@@ -306,6 +452,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearPendingKeystore,
       changePassword,
       signInTeacher,
+      registerTeacherClass,
+      clearPendingClass,
       signOut,
     ],
   );

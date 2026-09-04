@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import type { Address } from "viem";
 import { useWaitForTransactionReceipt } from "wagmi";
 
@@ -35,12 +36,19 @@ type Props = {
  * teacher confirms delivery.
  */
 export function RedemptionHistory({ classId, isTeacher, viewer }: Props) {
-  const { redemptions, total, isLoading } = useRedemptions(classId);
+  const { redemptions, total, isLoading, refetch } = useRedemptions(classId);
   const { rewards } = useCatalog(classId);
   const { students } = useRoster(classId);
 
   const { write, hash, isPending, error, pendingArgs } = useTokenWrite();
-  const { isLoading: isConfirming } = useWaitForTransactionReceipt({ hash });
+  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash });
+
+  // The ledger already polls, but a teacher who just marked a prize delivered should see it
+  // flip to "entregado" now, not on the next poll — so refresh the list the instant the
+  // transaction confirms.
+  useEffect(() => {
+    if (isSuccess) refetch();
+  }, [isSuccess, refetch]);
 
   const pendingId =
     isPending || isConfirming ? (pendingArgs?.[0] as bigint | undefined) : undefined;

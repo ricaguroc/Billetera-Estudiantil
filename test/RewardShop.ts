@@ -6,6 +6,9 @@ import { getAddress, keccak256, toBytes, toHex } from "viem";
 
 const MAX_SUPPLY = 1000n;
 const BLOB = toHex(toBytes("encrypted-key-blob-v1"));
+const CODE = "colegio-2026";
+const CODE_HASH = keccak256(toBytes(CODE));
+const TEACHER_NAME = "Ana Docente";
 
 const PENDING = 0;
 const FULFILLED = 1;
@@ -19,15 +22,18 @@ describe("CriptoClaseToken reward shop", async function () {
   const [teacher, student, otherStudent] = await viem.getWalletClients();
 
   async function deployToken() {
-    return viem.deployContract("CriptoClaseToken", [
+    const token = await viem.deployContract("CriptoClaseToken", [
       teacher.account.address,
       MAX_SUPPLY,
     ]);
+    // The deployer is the admin; enabling one invite code lets a teacher open a class.
+    await token.write.setClassCode([CODE_HASH, true]);
+    return token;
   }
 
   async function deployWithClass(cap: bigint = 100n) {
     const token = await deployToken();
-    await token.write.createClass(["3ro B - Matematica", cap]);
+    await token.write.createClass(["3ro B - Matematica", cap, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
     return token;
   }
 
@@ -87,7 +93,7 @@ describe("CriptoClaseToken reward shop", async function () {
           account: student.account,
         }),
         token,
-        "OwnableUnauthorizedAccount",
+        "NotClassTeacher",
       );
     });
 
@@ -149,7 +155,7 @@ describe("CriptoClaseToken reward shop", async function () {
       await viem.assertions.revertWithCustomError(
         token.write.setRewardActive([0n, false], { account: student.account }),
         token,
-        "OwnableUnauthorizedAccount",
+        "NotClassTeacher",
       );
     });
 
@@ -267,8 +273,8 @@ describe("CriptoClaseToken reward shop", async function () {
       // prize in another. Funding the student in their own class first proves the block
       // is genuinely about enrolment, not a disguised insufficient-balance failure.
       const token = await deployToken();
-      await token.write.createClass(["Class A", 100n]);
-      await token.write.createClass(["Class B", 100n]);
+      await token.write.createClass(["Class A", 100n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(["Class B", 100n, CODE, keccak256(toBytes("Class B")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await enroll(token, 1n, otherStudent.account, "Ana Gomez");
       await token.write.rewardParticipation([
         1n,
@@ -318,7 +324,7 @@ describe("CriptoClaseToken reward shop", async function () {
       await viem.assertions.revertWithCustomError(
         token.write.fulfillRedemption([0n], { account: student.account }),
         token,
-        "OwnableUnauthorizedAccount",
+        "NotClassTeacher",
       );
     });
 
@@ -347,8 +353,8 @@ describe("CriptoClaseToken reward shop", async function () {
   describe("per-class views", function () {
     it("returns only a class's own rewards, with ids matching the returned structs", async function () {
       const token = await deployToken();
-      await token.write.createClass(["Class A", 100n]);
-      await token.write.createClass(["Class B", 100n]);
+      await token.write.createClass(["Class A", 100n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(["Class B", 100n, CODE, keccak256(toBytes("Class B")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await token.write.createReward([0n, "A Prize", 5n, 1n]); // rewardId 0
       await token.write.createReward([1n, "B Prize", 5n, 1n]); // rewardId 1
       await token.write.createReward([0n, "Another A Prize", 5n, 1n]); // rewardId 2
@@ -364,8 +370,8 @@ describe("CriptoClaseToken reward shop", async function () {
 
     it("returns only a class's own redemptions, with ids matching the returned structs", async function () {
       const token = await deployToken();
-      await token.write.createClass(["Class A", 100n]);
-      await token.write.createClass(["Class B", 100n]);
+      await token.write.createClass(["Class A", 100n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(["Class B", 100n, CODE, keccak256(toBytes("Class B")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
       await enroll(token, 0n, student.account, "Juan Perez");
       await enroll(token, 1n, otherStudent.account, "Ana Gomez");
       await token.write.createReward([0n, "A Prize", 5n, 5n]); // rewardId 0

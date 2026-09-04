@@ -10,7 +10,6 @@
     "clean": "hardhat clean",
     "node": "hardhat node --network hardhat",
     "sync:contract": "node scripts/sync-contract.mjs",
-    "teacher:address": "node scripts/teacher-address.mjs",
     "class:create": "node scripts/create-class.mjs",
     "reward": "node scripts/reward.mjs",
     "seed:shop": "node scripts/seed-shop.mjs",

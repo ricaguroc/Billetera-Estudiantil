@@ -1,6 +1,7 @@
 {
   "CriptoClaseTokenModule": {
-    "teacher": "0x2eAF67a1486BA383E20c1a2106FCD0FA9bBc87a2",
-    "maxSupply": "10000"
+    "admin": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "maxSupply": "10000",
+    "classCodeHash": "0xef0417cb0338224351cd8b95e2b8d7b78d8b675cee98aa1960f793a532468fdb"
   }
 }

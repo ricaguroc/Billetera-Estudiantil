@@ -101,6 +101,24 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         bytes blob;
     }
 
+    /// @notice A teacher's encrypted private key, published so they can sign in anywhere.
+    ///
+    /// @dev The teacher used to reach their key by deriving it from a ten-word passphrase,
+    ///      because the single global owner could mint without limit and a weak secret
+    ///      would have handed an attacker the whole system. That is no longer true: a
+    ///      teacher now owns only their own classes, and the damage a stolen teacher key
+    ///      can do is bounded by those classes' caps. A password the teacher can actually
+    ///      change is worth more than a passphrase they can only lose — so a teacher now
+    ///      holds a keystore exactly like a student's.
+    ///
+    ///      Unlike a student's, this is not scoped to a class: a teacher is the same person
+    ///      across every class they run, so their name is unique across the whole contract.
+    struct TeacherKeystore {
+        bool exists;
+        address account;
+        bytes blob;
+    }
+
     /// @dev Position in the array is the id. Nothing is ever removed, so ids are stable.
     Class[] private _classes;
     Reward[] private _rewards;
@@ -126,6 +144,34 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @dev Answers "is this address enrolled here" without walking the roster.
     mapping(uint256 classId => mapping(address account => bool)) private _enrolled;
 
+    /// @dev The teacher who created each class and is the only one who may administer it.
+    ///      Set once in `createClass` and never changed: a class belongs to whoever opened it.
+    mapping(uint256 classId => address teacher) private _teacherOf;
+
+    /// @dev The classes each teacher runs, so the teacher panel can show only their own
+    ///      without scanning every class on the contract.
+    mapping(address teacher => uint256[] classIds) private _classesOf;
+
+    /// @dev A teacher's encrypted key, keyed by the hash of their normalized name. Global,
+    ///      not per-class: the same teacher signs in the same way whatever class they open.
+    mapping(bytes32 nameHash => TeacherKeystore) private _teacherKeystores;
+
+    /// @dev Whether an address has ever opened a class. Used by the transfer policy to tell
+    ///      a teacher from a student now that there is no single global owner to compare against.
+    mapping(address account => bool) private _isTeacher;
+
+    /// @dev Invite codes the admin has enabled, keyed by `keccak256(bytes(code))`. Reusable:
+    ///      enabling a code lets any number of teachers open a class with it. The preimage is
+    ///      the shared secret the admin publishes; only its hash is ever stored on chain.
+    mapping(bytes32 codeHash => bool enabled) private _classCodeEnabled;
+
+    /// @dev Resolves a class name to its id, so a link can carry the name instead of a raw
+    ///      number and still land on exactly one class. Stored as `classId + 1`, leaving 0 to
+    ///      mean "no such name" — which is what makes the name globally unique: a second class
+    ///      claiming a name already here is rejected. The front end hashes the *slug* of the
+    ///      name (the same form the URL carries), so two names that would share a link collide.
+    mapping(bytes32 classNameHash => uint256 classIdPlusOne) private _classByName;
+
     /// @notice Rewarding zero tokens would only produce a meaningless entry in the history.
     error RewardAmountMustBePositive();
 
@@ -134,6 +180,8 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
 
     error ClassNameRequired();
     error ClassCapMustBePositive();
+    /// @notice A class name (by its hash) is already taken, so it cannot be reused.
+    error ClassNameAlreadyTaken(bytes32 classNameHash);
     error ClassNotFound(uint256 classId);
     error ClassClosed(uint256 classId);
     error ClassCapExceeded(uint256 classId, uint256 cap, uint256 attempted);
@@ -150,14 +198,44 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
 
     error StudentNameRequired();
     error StudentKeystoreRequired();
+
+    /// @notice The code offered to open a class is not one the admin has enabled.
+    error InvalidClassCode();
+    /// @notice Only the teacher who opened a class may administer it.
+    error NotClassTeacher(uint256 classId, address caller);
+    error TeacherNameRequired();
+    error TeacherKeystoreRequired();
+    /// @notice A teacher tried to register a name another address already holds.
+    error TeacherNameAlreadyTaken(bytes32 nameHash);
+    /// @notice No teacher keystore exists for this name.
+    error TeacherNotFound(bytes32 nameHash);
+    /// @notice Only the account a teacher keystore unlocks may re-encrypt it.
+    error NotTeacherKeystoreOwner(bytes32 nameHash, address caller);
+
     error NameAlreadyTaken(uint256 classId, bytes32 nameHash);
     error SeatNotFound(uint256 classId, bytes32 nameHash);
     error AccountAlreadyEnrolled(uint256 classId, address account);
     error NotSeatOwner(uint256 classId, bytes32 nameHash, address caller);
     error NotEnrolled(uint256 classId, address account);
 
-    event ClassCreated(uint256 indexed classId, string name, uint256 cap);
+    /// @notice Emitted when a teacher opens a class. `teacher` is the account that created
+    ///         it and the only one who may administer it thereafter.
+    event ClassCreated(
+        uint256 indexed classId,
+        address indexed teacher,
+        string name,
+        uint256 cap
+    );
     event ClassOpenChanged(uint256 indexed classId, bool open);
+
+    /// @notice Emitted when the admin enables or disables an invite code (by its hash).
+    event ClassCodeChanged(bytes32 indexed codeHash, bool enabled);
+
+    /// @notice Emitted the first time an address opens a class and publishes its teacher key.
+    event TeacherRegistered(address indexed teacher, bytes32 indexed nameHash);
+
+    /// @notice Emitted when a teacher re-encrypts their key under a new password.
+    event TeacherKeystoreUpdated(bytes32 indexed nameHash);
 
     /// @notice Emitted when the teacher rewards a student for participating in class.
     /// @dev ERC20 already emits Transfer on mint, but that log cannot express intent.
@@ -207,13 +285,15 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         address previousAccount
     );
 
-    /// @param teacher Address that owns the contract and acts as the teacher.
+    /// @param admin Address that administers the deployment: it enables the invite codes
+    ///        teachers use to open classes, but it is not itself a teacher and never mints.
     /// @param maxSupply Ceiling across every class. Immutable once deployed; the
-    ///        per-class caps set in `createClass` sit underneath it.
+    ///        per-class caps set in `createClass` sit underneath it. Now that anyone with a
+    ///        code can open a class, this is the real limit on how many CCL can ever exist.
     constructor(
-        address teacher,
+        address admin,
         uint256 maxSupply
-    ) ERC20("CriptoClase", "CCL") ERC20Capped(maxSupply) Ownable(teacher) {}
+    ) ERC20("CriptoClase", "CCL") ERC20Capped(maxSupply) Ownable(admin) {}
 
     /// @notice CCL is indivisible: half a class participation does not exist.
     /// @dev Overriding ERC20's default of 18 makes the invalid state unrepresentable.
@@ -221,42 +301,172 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         return 0;
     }
 
+    /// @dev Restricts a class operation to the teacher who opened that class. Replaces the
+    ///      old `onlyOwner`, which assumed one global teacher for every class.
+    modifier onlyClassTeacher(uint256 classId) {
+        _requireClass(classId);
+        if (_teacherOf[classId] != msg.sender) {
+            revert NotClassTeacher(classId, msg.sender);
+        }
+        _;
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Invite codes (admin)
+    // ---------------------------------------------------------------------------------
+
+    /// @notice Enables or disables an invite code a teacher may use to open a class.
+    /// @dev Only the hash is passed, so the admin never puts the shared secret itself on
+    ///      chain. The code is reusable by design: one code word, printed on the staffroom
+    ///      wall, lets every teacher open their own class. It is a filter against a passing
+    ///      student, not a cryptographic gate — anyone who learns the word can open classes,
+    ///      which is why the global supply cap, not the code, is what bounds the damage.
+    /// @param codeHash `keccak256(bytes(code))`, computed off chain.
+    /// @param enabled Whether the code may open classes.
+    function setClassCode(bytes32 codeHash, bool enabled) external onlyOwner {
+        _classCodeEnabled[codeHash] = enabled;
+
+        emit ClassCodeChanged(codeHash, enabled);
+    }
+
+    /// @notice Whether a code hash is currently enabled.
+    function isClassCodeEnabled(bytes32 codeHash) external view returns (bool) {
+        return _classCodeEnabled[codeHash];
+    }
+
     // ---------------------------------------------------------------------------------
     // Classes
     // ---------------------------------------------------------------------------------
 
-    /// @notice Opens a new class.
+    /// @notice Opens a new class and makes the caller its teacher.
+    ///
+    /// @dev No longer restricted to a single owner: anyone holding an enabled invite code
+    ///      may open a class, and whoever does becomes its teacher — the only account that
+    ///      can reward, run the shop, or release seats there. `msg.sender` is the teacher's
+    ///      own key, generated in their browser, so the class is bound to an account nobody
+    ///      else can produce.
+    ///
+    ///      The first class an address opens also registers its teacher keystore, so the
+    ///      teacher can sign in again from any device with only their name and password.
+    ///      Opening a second class reuses that keystore: pass the same `teacherNameHash`
+    ///      and an empty `teacherBlob`, and the already-stored key is left untouched.
+    ///
     /// @param name Label shown to the teacher, e.g. "3ro B - Matematica".
     /// @param cap Participations this class may ever issue.
+    /// @param code The invite code, in the clear. Checked against the enabled hashes.
+    /// @param classNameHash Hash of the name's slug, computed off chain. Its uniqueness is
+    ///        enforced here so a link can carry the name and resolve to one class.
+    /// @param teacherNameHash Hash of the teacher's normalized name, computed off chain.
+    /// @param teacherName Display name, as the teacher typed it. Ignored if already registered.
+    /// @param teacherBlob The teacher's encrypted key. Required on first registration, ignored after.
     /// @return classId Id assigned to the new class.
     function createClass(
         string calldata name,
-        uint256 cap
-    ) external onlyOwner returns (uint256 classId) {
+        uint256 cap,
+        string calldata code,
+        bytes32 classNameHash,
+        bytes32 teacherNameHash,
+        string calldata teacherName,
+        bytes calldata teacherBlob
+    ) external returns (uint256 classId) {
+        if (!_classCodeEnabled[keccak256(bytes(code))]) {
+            revert InvalidClassCode();
+        }
         if (bytes(name).length == 0) {
             revert ClassNameRequired();
         }
         if (cap == 0) {
             revert ClassCapMustBePositive();
         }
+        if (_classByName[classNameHash] != 0) {
+            revert ClassNameAlreadyTaken(classNameHash);
+        }
+
+        _registerTeacher(teacherNameHash, teacherName, teacherBlob);
 
         classId = _classes.length;
 
         _classes.push(Class({name: name, cap: cap, minted: 0, open: true}));
+        _teacherOf[classId] = msg.sender;
+        _classesOf[msg.sender].push(classId);
+        // classId + 1, so 0 keeps meaning "unused" for names that were never taken.
+        _classByName[classNameHash] = classId + 1;
 
-        emit ClassCreated(classId, name, cap);
+        emit ClassCreated(classId, msg.sender, name, cap);
     }
 
     /// @notice Closes a class to new enrolments, or reopens it.
     /// @dev Closing does not freeze the class: students already on the roster keep
     ///      earning and redeeming. It only stops new seats being taken, which is what a
     ///      teacher wants once the term has started.
-    function setClassOpen(uint256 classId, bool open) external onlyOwner {
-        _requireClass(classId);
-
+    function setClassOpen(
+        uint256 classId,
+        bool open
+    ) external onlyClassTeacher(classId) {
         _classes[classId].open = open;
 
         emit ClassOpenChanged(classId, open);
+    }
+
+    /// @dev Ensures the caller has a teacher keystore under `nameHash`, registering it on
+    ///      first use. A name already held by a *different* address is rejected; the same
+    ///      address reopening under its own name is a no-op, so a teacher's second class
+    ///      need not resend the blob.
+    function _registerTeacher(
+        bytes32 nameHash,
+        string calldata name,
+        bytes calldata blob
+    ) private {
+        TeacherKeystore storage keystore = _teacherKeystores[nameHash];
+
+        if (keystore.exists) {
+            if (keystore.account != msg.sender) {
+                revert TeacherNameAlreadyTaken(nameHash);
+            }
+            return;
+        }
+
+        if (bytes(name).length == 0) {
+            revert TeacherNameRequired();
+        }
+        if (blob.length == 0) {
+            revert TeacherKeystoreRequired();
+        }
+
+        _teacherKeystores[nameHash] = TeacherKeystore({
+            exists: true,
+            account: msg.sender,
+            blob: blob
+        });
+        _isTeacher[msg.sender] = true;
+
+        emit TeacherRegistered(msg.sender, nameHash);
+    }
+
+    /// @notice Republishes the caller's teacher key under a new password.
+    /// @dev The mirror of `updateKeystore` for teachers: reaching the account requires the
+    ///      current password, so the old password authorises the change without the
+    ///      contract ever seeing either one. The front end re-encrypts the same key, so the
+    ///      teacher's address — and every class bound to it — stays put.
+    function updateTeacherKeystore(
+        bytes32 nameHash,
+        bytes calldata blob
+    ) external {
+        TeacherKeystore storage keystore = _teacherKeystores[nameHash];
+
+        if (!keystore.exists) {
+            revert TeacherNotFound(nameHash);
+        }
+        if (keystore.account != msg.sender) {
+            revert NotTeacherKeystoreOwner(nameHash, msg.sender);
+        }
+        if (blob.length == 0) {
+            revert TeacherKeystoreRequired();
+        }
+
+        keystore.blob = blob;
+
+        emit TeacherKeystoreUpdated(nameHash);
     }
 
     // ---------------------------------------------------------------------------------
@@ -366,9 +576,10 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     ///      would not be.
     ///
     ///      Also the answer to a student who enrolled under a classmate's name.
-    function releaseSeat(uint256 classId, bytes32 nameHash) external onlyOwner {
-        _requireClass(classId);
-
+    function releaseSeat(
+        uint256 classId,
+        bytes32 nameHash
+    ) external onlyClassTeacher(classId) {
         Keystore storage keystore = _keystores[classId][nameHash];
 
         if (!keystore.exists) {
@@ -400,9 +611,7 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         uint256 classId,
         address student,
         uint256 amount
-    ) external onlyOwner {
-        _requireClass(classId);
-
+    ) external onlyClassTeacher(classId) {
         if (amount == 0) {
             revert RewardAmountMustBePositive();
         }
@@ -439,9 +648,7 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         string calldata name,
         uint256 cost,
         uint256 stock
-    ) external onlyOwner returns (uint256 rewardId) {
-        _requireClass(classId);
-
+    ) external onlyClassTeacher(classId) returns (uint256 rewardId) {
         if (bytes(name).length == 0) {
             revert RewardNameRequired();
         }
@@ -470,9 +677,16 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
 
     /// @notice Takes a reward off the shelf, or puts it back.
     /// @dev Rewards are never deleted. Past redemptions must keep pointing at something.
-    function setRewardActive(uint256 rewardId, bool active) external onlyOwner {
+    function setRewardActive(uint256 rewardId, bool active) external {
         if (rewardId >= _rewards.length) {
             revert RewardNotFound(rewardId);
+        }
+
+        // The reward carries its own class, so the teacher of that class — and only that
+        // teacher — may retire it, without the caller having to name the class.
+        uint256 classId = _rewards[rewardId].classId;
+        if (_teacherOf[classId] != msg.sender) {
+            revert NotClassTeacher(classId, msg.sender);
         }
 
         _rewards[rewardId].active = active;
@@ -533,12 +747,17 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @notice Confirms that the teacher handed the prize to the student.
     /// @dev Closes the loop opened by redeem(). The prize itself changes hands in the
     ///      classroom; this is the on-chain proof that it did.
-    function fulfillRedemption(uint256 redemptionId) external onlyOwner {
+    function fulfillRedemption(uint256 redemptionId) external {
         if (redemptionId >= _redemptions.length) {
             revert RedemptionNotFound(redemptionId);
         }
 
         Redemption storage redemption = _redemptions[redemptionId];
+
+        // Only the teacher of the class the redemption belongs to confirms its delivery.
+        if (_teacherOf[redemption.classId] != msg.sender) {
+            revert NotClassTeacher(redemption.classId, msg.sender);
+        }
 
         if (redemption.status != RedemptionStatus.Pending) {
             revert RedemptionAlreadyFulfilled(redemptionId);
@@ -604,6 +823,46 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         _requireClass(classId);
 
         return _keystores[classId][nameHash];
+    }
+
+    /// @notice The encrypted key published for a teacher name, if it was ever registered.
+    /// @dev What the teacher sign-in screen reads. `exists == false` means the name is free.
+    function getTeacherKeystore(
+        bytes32 nameHash
+    ) external view returns (TeacherKeystore memory) {
+        return _teacherKeystores[nameHash];
+    }
+
+    /// @notice Resolves a class name hash to its id, so a link can carry the name.
+    /// @param classNameHash Hash of the name's slug, as computed by the front end.
+    /// @return exists Whether any class claims that name.
+    /// @return classId The class's id, meaningful only when `exists` is true.
+    function classByNameHash(
+        bytes32 classNameHash
+    ) external view returns (bool exists, uint256 classId) {
+        uint256 stored = _classByName[classNameHash];
+        return (stored != 0, stored == 0 ? 0 : stored - 1);
+    }
+
+    /// @notice The teacher who administers a class.
+    function teacherOf(uint256 classId) external view returns (address) {
+        _requireClass(classId);
+
+        return _teacherOf[classId];
+    }
+
+    /// @notice Every class a given teacher runs, in the order they opened them.
+    /// @dev The teacher panel reads this instead of `getClasses`: a teacher sees only their
+    ///      own classes, not every class every teacher on the contract has opened.
+    function getClassesOf(
+        address teacher
+    ) external view returns (uint256[] memory ids, Class[] memory classes) {
+        ids = _classesOf[teacher];
+        classes = new Class[](ids.length);
+
+        for (uint256 i = 0; i < ids.length; i++) {
+            classes[i] = _classes[ids[i]];
+        }
     }
 
     /// @notice Every reward on a class's shelf, active or not.
@@ -688,12 +947,16 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     ///
     ///      Minting and burning pass through untouched: minting is already restricted to
     ///      the teacher by rewardParticipation, and burning is how redemptions are paid.
+    ///
+    ///      With classes now owned by many different teachers, "is a teacher" can no longer
+    ///      mean "is the one owner". It is answered by `_isTeacher`, set when an address
+    ///      opens its first class, so a movement is allowed exactly when a teacher sits on
+    ///      one side of it — which is what still forbids two students from trading.
     function _update(address from, address to, uint256 value) internal override {
         bool isMint = from == address(0);
         bool isBurn = to == address(0);
-        address teacher = owner();
 
-        if (!isMint && !isBurn && from != teacher && to != teacher) {
+        if (!isMint && !isBurn && !_isTeacher[from] && !_isTeacher[to]) {
             revert PeerTransferNotAllowed(from, to);
         }
 

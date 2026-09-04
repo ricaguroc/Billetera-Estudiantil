@@ -4,7 +4,7 @@ import { generatePrivateKey } from "viem/accounts";
 // Explicit ".ts" and a relative path: the test suite at the repo root imports this
 // module to exercise the encryption outside a browser, and its runner resolves
 // neither the "@/" alias nor an extensionless relative import from inside dapp/.
-import { normalizeName } from "./identity.ts";
+import { normalizeName, slugify } from "./identity.ts";
 
 /**
  * Encrypting a student's private key under their password.
@@ -103,6 +103,17 @@ export class UnreadableKeystoreError extends Error {
  */
 export function nameHash(fullName: string): Hex {
   return keccak256(toBytes(normalizeName(fullName)));
+}
+
+/**
+ * The key a class name is stored and looked up under.
+ *
+ * Hashes the *slug* — the same form the URL carries — so the value here matches what the
+ * app computes when resolving a `#name` link, and the contract's uniqueness check lines up
+ * with what a link can actually address.
+ */
+export function classNameHash(name: string): Hex {
+  return keccak256(toBytes(slugify(name)));
 }
 
 function toHex(bytes: Uint8Array): string {

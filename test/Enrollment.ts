@@ -6,6 +6,9 @@ import { getAddress, keccak256, toBytes, toHex } from "viem";
 
 const MAX_SUPPLY = 1000n;
 const BLOB = toHex(toBytes("encrypted-key-blob-v1"));
+const CODE = "colegio-2026";
+const CODE_HASH = keccak256(toBytes(CODE));
+const TEACHER_NAME = "Ana Docente";
 const OTHER_BLOB = toHex(toBytes("encrypted-key-blob-v2"));
 
 function nameHash(name: string) {
@@ -25,15 +28,18 @@ describe("CriptoClaseToken enrollment", async function () {
   const [teacher, student, otherStudent] = await viem.getWalletClients();
 
   async function deployToken() {
-    return viem.deployContract("CriptoClaseToken", [
+    const token = await viem.deployContract("CriptoClaseToken", [
       teacher.account.address,
       MAX_SUPPLY,
     ]);
+    // The deployer is the admin; enabling one invite code lets a teacher open a class.
+    await token.write.setClassCode([CODE_HASH, true]);
+    return token;
   }
 
   async function deployWithClass() {
     const token = await deployToken();
-    await token.write.createClass(["3ro B - Matematica", 50n]);
+    await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
     return token;
   }
 
@@ -193,7 +199,7 @@ describe("CriptoClaseToken enrollment", async function () {
           account: student.account,
         }),
         token,
-        "OwnableUnauthorizedAccount",
+        "NotClassTeacher",
       );
     });
   });
@@ -384,7 +390,7 @@ describe("CriptoClaseToken enrollment", async function () {
       await viem.assertions.revertWithCustomError(
         token.write.releaseSeat([0n, hash], { account: student.account }),
         token,
-        "OwnableUnauthorizedAccount",
+        "NotClassTeacher",
       );
     });
 
@@ -430,8 +436,8 @@ describe("CriptoClaseToken enrollment", async function () {
 
     it("keeps rosters of different classes apart", async function () {
       const token = await deployToken();
-      await token.write.createClass(["Class A", 10n]);
-      await token.write.createClass(["Class B", 10n]);
+      await token.write.createClass(["Class A", 10n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(["Class B", 10n, CODE, keccak256(toBytes("Class B")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
       await token.write.enroll(
         [0n, nameHash("Juan Perez"), "Juan Perez", BLOB],

@@ -7,6 +7,15 @@ export default defineConfig({
     profiles: {
       default: {
         version: "0.8.28",
+        // The multi-teacher model pushed the bytecode past the 24576-byte deploy limit.
+        // The optimizer brings it comfortably back under, and the private network this is
+        // headed for wants optimized bytecode anyway, so it now matches the production profile.
+        settings: {
+          optimizer: {
+            enabled: true,
+            runs: 200,
+          },
+        },
       },
       production: {
         version: "0.8.28",

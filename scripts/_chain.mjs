@@ -2,7 +2,7 @@
  * Shared plumbing for the dev helper scripts.
  *
  * Every helper needs the same four things — the ABI, the deployed address, a read client
- * and a teacher-signed write client — and each one used to assemble them itself. Three
+ * and a dev-account-signed write client — and each one used to assemble them itself. Three
  * copies of the same twenty lines is three places to forget to update when a path moves.
  *
  * This is scaffolding for development, not product code. Nothing in `dapp/` imports it.
@@ -23,9 +23,9 @@ const IGNITION_FUTURE_ID = "CriptoClaseTokenModule#CriptoClaseToken";
  * Hardhat's first development account. This key is published in every Hardhat install
  * and is safe ONLY because this chain is local and worthless.
  *
- * It is the teacher only when the contract was deployed with this address as owner. A
- * deployment made for a passphrase-derived teacher will reject these scripts, which is
- * the correct outcome — they are a shortcut for development, not a back door.
+ * It is the admin only when the contract was deployed with this address as owner. A
+ * deployment made for a different admin will reject these scripts, which is the correct
+ * outcome — they are a shortcut for development, not a back door.
  */
 const DEV_TEACHER_KEY =
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -67,20 +67,19 @@ export async function connect() {
 
   // Checked up front, because the alternative is an `OwnableUnauthorizedAccount` revert
   // naming two hex addresses and leaving the reader to work out that the deployment simply
-  // belongs to somebody else. Every one of these scripts is `onlyOwner` from its first
-  // write, so there is no point letting them get that far.
+  // belongs to somebody else. `create-class.mjs` calls setClassCode (admin-only) from its
+  // first write, so there is no point letting the scripts get that far with the wrong key.
   const owner = await publicClient.readContract({ ...token, functionName: "owner" });
 
   if (owner.toLowerCase() !== walletClient.account.address.toLowerCase()) {
     throw new Error(
-      `This contract belongs to a different teacher, so these dev scripts cannot sign for it.\n` +
-        `  contract owner : ${owner}\n` +
+      `This contract has a different admin, so these dev scripts cannot sign for it.\n` +
+        `  contract admin : ${owner}\n` +
         `  these scripts  : ${walletClient.account.address}  (Hardhat account #0)\n\n` +
-        `The deployment took its teacher from ignition/parameters.local.json, which holds an\n` +
-        `address derived from a passphrase. Only the browser holds that key, so use the\n` +
-        `teacher screen in the dApp instead — or redeploy for the dev account:\n` +
+        `The deployment took its admin from ignition/parameters.local.json. Redeploy for the\n` +
+        `dev account:\n` +
         `  rm -rf ignition/deployments/chain-31337\n` +
-        `  (set "teacher" to ${walletClient.account.address} in ignition/parameters.local.json)\n` +
+        `  (set "admin" to ${walletClient.account.address} in ignition/parameters.local.json)\n` +
         `  npm run deploy:local`,
     );
   }

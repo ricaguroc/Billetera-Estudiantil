@@ -15,7 +15,7 @@ export type RedemptionEntry = { id: bigint; redemption: Redemption };
  * `useReadContract` call keeps full type inference.
  */
 export function useRedemptions(classId: number | null | undefined) {
-  const { data, isLoading } = useReadContract({
+  const { data, isLoading, refetch } = useReadContract({
     ...token,
     functionName: "getRedemptions",
     args: classId !== null && classId !== undefined ? [BigInt(classId)] : undefined,
@@ -32,5 +32,5 @@ export function useRedemptions(classId: number | null | undefined) {
   // Ids are assigned in order, so reversing puts the most recent redemption on top.
   entries.reverse();
 
-  return { redemptions: entries, total: entries.length, isLoading };
+  return { redemptions: entries, total: entries.length, isLoading, refetch };
 }

@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { network } from "hardhat";
-import { createWalletClient, custom, type Hex } from "viem";
+import {
+  createWalletClient,
+  custom,
+  keccak256,
+  toBytes,
+  toHex,
+  type Hex,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
 import {
@@ -56,12 +63,28 @@ describe("a student's real encrypted key, end to end", async function () {
 
   const FEES = { maxFeePerGas: 0n, maxPriorityFeePerGas: 0n } as const;
 
+  const CODE = "colegio-2026";
+  const CODE_HASH = keccak256(toBytes(CODE));
+  const TEACHER_NAME = "Ana Docente";
+  // A dummy teacher keystore: this file exercises the *student's* real key, and the
+  // teacher who opens the class is a funded dev account that never signs in by password.
+  const TEACHER_BLOB = toHex(toBytes("teacher-blob-v1"));
+
   async function setUp() {
     const token = await viem.deployContract("CriptoClaseToken", [
       teacher.account.address,
       1000n,
     ]);
-    await token.write.createClass(["3ro B - Matematica", 100n]);
+    await token.write.setClassCode([CODE_HASH, true]);
+    await token.write.createClass([
+      "3ro B - Matematica",
+      100n,
+      CODE,
+      keccak256(toBytes("3ro B - Matematica")),
+      nameHash(TEACHER_NAME),
+      TEACHER_NAME,
+      TEACHER_BLOB,
+    ]);
 
     return token;
   }

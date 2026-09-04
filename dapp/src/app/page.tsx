@@ -6,6 +6,7 @@ import { useReadContract } from "wagmi";
 import { AccessScreen } from "@/components/AccessScreen";
 import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 import { ClassQrCode } from "@/components/ClassQrCode";
+import { CreateClass } from "@/components/CreateClass";
 import { CreateRewardForm } from "@/components/CreateRewardForm";
 import { JoinClass } from "@/components/JoinClass";
 import { RedemptionHistory } from "@/components/RedemptionHistory";
@@ -27,7 +28,6 @@ export default function Home() {
   // Reads go straight to the node over HTTP, so they work before anyone signs in.
   const { data: symbol } = useReadContract({ ...token, functionName: "symbol" });
   const { data: cap } = useReadContract({ ...token, functionName: "cap" });
-  const { data: owner } = useReadContract({ ...token, functionName: "owner" });
 
   const { data: balance, isLoading: isBalanceLoading } = useReadContract({
     ...token,
@@ -38,16 +38,15 @@ export default function Home() {
     query: { enabled: Boolean(address), refetchInterval: 2000 },
   });
 
-  // The session says which role was claimed; the chain says which one is real. Only the
-  // address the contract was deployed with can act as the teacher, whatever was typed.
-  const isTeacher =
-    Boolean(address) && owner?.toLowerCase() === address?.toLowerCase();
-  const claimedTeacherButIsNot =
-    session?.role === "teacher" && owner !== undefined && !isTeacher;
-
   // Set as soon as `enrollStudent` runs and cleared once `JoinClass` confirms the on-chain
   // publish — see the field's doc comment in `session.tsx`.
   const isJoining = session?.role === "student" && session.pendingKeystore !== null;
+
+  // The teacher's counterpart: set by `registerTeacherClass`, cleared once `CreateClass`
+  // gets the class on chain. There is no owner-based check any more — a teacher is anyone
+  // holding a registered teacher keystore, which `signInTeacher` already verified.
+  const isCreatingClass =
+    session?.role === "teacher" && session.pendingClass !== null;
 
   return (
     <main className="flex flex-1 flex-col items-center gap-8 p-8">
@@ -69,16 +68,7 @@ export default function Home() {
             <p className="font-mono text-xs break-all opacity-50">{address}</p>
           </div>
 
-          {claimedTeacherButIsNot ? (
-            <div className="max-w-md rounded border border-red-500/50 bg-red-500/10 p-4 text-center text-sm">
-              <p className="font-medium">Esta frase no es la del/de la docente.</p>
-              <p className="mt-1 text-xs opacity-80">
-                El contrato se desplegó para otra dirección. Revisá la frase, o
-                desplegá un contrato para esta:
-              </p>
-              <p className="mt-2 font-mono text-xs break-all">{address}</p>
-            </div>
-          ) : session.role === "student" ? (
+          {session.role === "student" ? (
             isJoining ? (
               <JoinClass />
             ) : session.classId === null ? (
@@ -104,12 +94,11 @@ export default function Home() {
                 <ChangePasswordForm />
               </>
             )
+          ) : isCreatingClass ? (
+            <CreateClass />
           ) : (
             <>
               <div className="flex flex-col items-center">
-                <p className="text-5xl font-semibold tabular-nums">
-                  {isBalanceLoading ? "…" : (balance?.toString() ?? "0")}
-                </p>
                 <p className="text-sm opacity-70">{symbol ?? "CCL"} · docente</p>
               </div>
 

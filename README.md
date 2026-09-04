@@ -176,8 +176,9 @@ En una dApp típica acá habría una extensión de billetera (MetaMask) hablando
 | **4. dApp** | `dapp/` (Next.js + wagmi) | La pantalla que usan docente y alumnos. |
 
 El contrato es `ERC20Capped` + `Ownable2Step`. El tope de emisión se fija en el constructor y
-**es inmutable**. La transferencia de propiedad es en dos pasos: el docente entrante tiene que
-aceptar, así una dirección mal tipeada no deja la clase huérfana para siempre.
+**es inmutable**. El `owner` es el **admin** (quien habilita los códigos de invitación), no un
+docente: la docencia es por clase. La transferencia del rol admin es en dos pasos —  el
+entrante tiene que aceptar— así una dirección mal tipeada no deja el sistema huérfano.
 
 ## 7. Identidad sin billetera
 
@@ -192,22 +193,36 @@ verificada contra nada. Lo único que prueba identidad es una firma, y lo único
 firma es una clave privada. Así que la pregunta nunca es "¿esta contraseña es correcta?", sino
 **"¿cómo llega esta persona a tener su clave?"**.
 
-Este repositorio responde eso de dos maneras distintas, y la diferencia es deliberada.
+Este repositorio responde eso con **una sola mecánica** — la clave se genera al azar y se
+guarda cifrada bajo una contraseña (ver abajo) — para el alumno y para el docente por igual.
+Lo que cambia es cómo cada uno abre la puerta.
 
-### El docente: la clave se *deriva*
+### El docente: contraseña + código de invitación
 
-```
-clave privada = PBKDF2-SHA256( frase, salt, 600.000 iteraciones ) → 32 bytes
-```
+Antes el docente era distinto: su clave se *derivaba* de una frase de diez palabras que la app
+generaba, con 600.000 iteraciones de PBKDF2 encima. No era capricho. El docente era el `owner`
+único del contrato y podía acuñar **sin techo**; si esa clave se rompía, el sistema entero
+moría. Una frase de 80 bits era lo único que ganaba esa carrera offline.
 
-La frase la genera la app: 10 palabras de una lista de 256, un byte aleatorio por palabra, ⇒
-**80 bits de entropía**. No la elige el docente, y ese es el punto. La derivación es pública
-(el front end es abierto) y la dirección del dueño está escrita en la cadena, así que un
-atacante puede moler frases candidatas *offline*, en su propia máquina, sin nada que lo limite.
-Un secreto elegido por una persona pierde esa carrera; uno generado, no.
+Eso ya no hace falta, y el motivo es de diseño, no de criptografía: **la docencia ahora es por
+clase**. No hay un dueño global de la docencia; cada clase tiene su docente (`_teacherOf[classId]`),
+y una clave robada solo puede acuñar lo que el `cap` de esa clase permite. El daño está acotado —
+y un daño acotado se banca una contraseña, que además el docente **puede cambiar**, cosa que con
+la frase no podía.
 
-No hay nada que publicar ni que guardar: la frase sola reproduce la clave en cualquier
-dispositivo.
+Entonces el docente usa el mismo llavero cifrado que el alumno: nombre + contraseña. Lo único
+propio es cómo *nace* una clase. Cualquiera no puede abrir una: hace falta un **código de
+invitación** que administra el `owner` del contrato (el "admin" — vos). El admin habilita el
+hash del código (`setClassCode`); el docente lo escribe una vez, el contrato lo verifica contra
+el hash y, si coincide, lo deja abrir su clase y lo registra como su docente. El código es
+**reutilizable**: uno solo, pegado en la sala de profesores, sirve para todos. Es un filtro
+contra un alumno curioso, no un cerrojo criptográfico — quien sabe el código puede abrir clases,
+por eso el verdadero límite del sistema es el tope global de emisión, no el código.
+
+> **En una cadena no hay "endpoint secreto".** Todo argumento de una transacción es público para
+> siempre, el código incluido. Por eso lo único que se guarda on-chain es su `keccak256`, y lo que
+> lo hace útil no es que esté oculto sino que autoriza una acción acotada — abrir una clase con su
+> propio tope — y no el sistema entero.
 
 ### El alumno: la clave se *genera* y se guarda cifrada
 
@@ -279,15 +294,21 @@ Un solo contrato aloja **muchas clases**. Cada `classId` tiene su propio listado
 propio catálogo, sus propios canjes y **su propio tope de emisión**.
 
 ```
-Docente   createClass(nombre, tope)               → abre una clase, devuelve classId
+Admin     setClassCode(hashCodigo, habilitado)    → habilita/deshabilita un código (solo admin)
+Docente   createClass(nombre, tope, codigo,       → abre una clase con el código, queda
+                 hashNombreClase,                    como su docente; registra su llavero.
+                 hashNombreDocente, nombre, blob)    hashNombreClase debe ser único: es lo
+                                                     que deja que el link lleve el nombre
+Alumno    classByNameHash(hashNombreClase)         → resuelve un nombre de clase a su id
 Alumno    enroll(classId, hashNombre,             → toma un asiento y publica su
                  nombre, blob)                      clave cifrada
-Docente   rewardParticipation(classId, dir, n)    → acuña n CCL   (solo el docente)
+Docente   rewardParticipation(classId, dir, n)    → acuña n CCL   (solo el docente de la clase)
 Docente   createReward(classId, nombre, costo, stock)
 Alumno    redeem(rewardId)                        → quema el costo + registro Pending
 Docente   fulfillRedemption(redemptionId)         → confirma que entregó el premio
 
 Alumno    updateKeystore(classId, hashNombre, blobNuevo)   → cambia su contraseña
+Docente   updateTeacherKeystore(hashNombre, blobNuevo)     → cambia su contraseña
 Docente   releaseSeat(classId, hashNombre)                 → libera un nombre
 ```
 
@@ -345,13 +366,15 @@ alguna manera discreto. No lo es.
 
 **Lo que protege de verdad:**
 
-- Solo el `owner` puede crear clases, acuñar, crear premios, liberar asientos y confirmar
-  entregas (`onlyOwner`).
+- **Cada clase tiene un solo docente** (`_teacherOf[classId]`): solo esa dirección puede acuñar,
+  crear premios, liberar asientos y confirmar entregas en su clase (`onlyClassTeacher`). El
+  `owner` es el admin y su único poder es habilitar códigos de invitación (`setClassCode`).
+- Abrir una clase exige un **código de invitación** válido; el poder de un docente queda
+  acotado al `cap` de su clase, y el tope global de emisión acota el sistema entero.
 - La política de transferencias está en `_update`, sin puertas laterales.
-- **La clave de cada alumno tiene 256 bits de entropía real.** No se deriva de nada que se
-  pueda adivinar; la contraseña solo abre la caja.
-- Un alumno puede **rotar su contraseña** sin perder su dirección ni su saldo.
-- La frase del docente tiene 80 bits de entropía y 600.000 iteraciones de PBKDF2 encima.
+- **La clave de cada cuenta —alumno o docente— tiene 256 bits de entropía real.** No se deriva
+  de nada que se pueda adivinar; la contraseña solo abre la caja.
+- Alumno **y docente** pueden **rotar su contraseña** sin perder su dirección ni su saldo.
 - El premio se entrega **en persona**, donde el docente ve quién lo retira.
 
 **Lo que NO protege, y hay que decirlo:**
@@ -368,10 +391,13 @@ alguna manera discreto. No lo es.
 - **`enroll` es abierto.** Cualquiera puede tomar un asiento con cualquier nombre — anotarse no
   otorga nada, así que lo único que se gana es molestar. `releaseSeat` es la respuesta, y es
   del docente.
+- **El código de invitación es reutilizable, así que es un filtro liviano, no un cerrojo.**
+  Quien lo aprenda —un alumno que lo ve en la cartelera— también puede abrir clases. Lo que
+  contiene el daño no es el código sino el tope global de emisión y el `cap` por clase.
 - **El hash del nombre no es una credencial.** El contrato no verifica que corresponda al
   nombre que se muestra. Es un índice para encontrar un keystore, nada más.
 - **La interfaz no autoriza nada.** El botón de entrega solo se le muestra al docente, pero
-  quien rechaza a un impostor es el `onlyOwner` del contrato. Una pantalla nunca es un
+  quien rechaza a un impostor es el `onlyClassTeacher` del contrato. Una pantalla nunca es un
   control de acceso.
 - **Nada en la cadena es privado.** Balances, nombres y canjes son legibles por cualquiera con
   acceso a la red.
@@ -379,8 +405,9 @@ alguna manera discreto. No lo es.
 **El perímetro real es la red.** CCL está pensado para una red privada donde el docente
 controla quién puede conectarse. Ahí es donde vive la seguridad, no en la UI.
 
-Y una advertencia sin adornos: **si el docente pierde su frase, la clase se termina.** No hay
-reseteo. Nadie puede volver a acuñar ni aprobar nada nunca más.
+Y una advertencia sin adornos: **si el docente olvida su contraseña, pierde el acceso a
+administrar sus clases.** Nadie puede leerla ni resetearla — ni el admin, ni el contrato. Las
+clases quedan en pie pero sin quien las conduzca.
 
 ---
 
@@ -393,30 +420,32 @@ reseteo. Nadie puede volver a acuñar ni aprobar nada nunca más.
 npm install
 npm --prefix dapp install
 
-# 2. Compilar y correr la suite (109 tests, no necesita nodo)
+# 2. Compilar y correr la suite (107 tests, no necesita nodo)
 npm test
 
-# 3. Generar la dirección del docente a partir de su frase
-npm run teacher:address -- "diez palabras separadas por espacios"
-#    → pegar el resultado en ignition/parameters.local.json
-
-# 4. Arrancar la cadena local — dejar corriendo (puerto 8545)
+# 3. Arrancar la cadena local — dejar corriendo (puerto 8545)
 npm run node
 
-# 5. En otra terminal: desplegar + sincronizar la ABI
+# 4. En otra terminal: desplegar + sincronizar la ABI
+#    El deploy habilita el código de invitación de arranque (ver parameters.local.json)
 npm run deploy:local
 
-# 6. Arrancar el front end — dejar corriendo (puerto 3000)
+# 5. Arrancar el front end — dejar corriendo (puerto 3000)
 npm --prefix dapp run dev
 ```
 
+El código de invitación por defecto es **`colegio-2026`** (su hash está en
+`ignition/parameters.local.json`; cambialo por el que quieras y volvé a desplegar).
+
 Después, en el navegador:
 
-1. Entrar a `http://localhost:3000`, tocar **Soy docente** y pegar la frase.
-2. **Crear una clase** (nombre y tope de emisión). Recién ahí aparece todo lo demás: un
-   contrato recién desplegado no tiene ninguna clase, y sin clase no hay nada que hacer.
-3. Elegir la clase, cargar algún premio y copiar el **link de la clase** (termina en
-   `#0`, `#1`, … según el `classId`).
+1. Entrar a `http://localhost:3000`, tocar **Soy el/la docente** y **Crear una clase nueva**.
+2. Escribir el **código del colegio**, tu nombre y una contraseña, más el nombre y el tope de
+   la clase. Eso genera tu clave, abre la clase y te deja como su docente en una sola
+   transacción. Para volver a entrar después, usás **Ya tengo cuenta** con tu nombre y contraseña.
+3. Elegir la clase, cargar algún premio y copiar el **link de la clase** (lleva el nombre,
+   p. ej. `#3ro-b-matematica`). Los nombres son únicos, así que el link resuelve a una sola
+   clase; un `#0` viejo también sigue funcionando.
 4. Abrir ese link en una **ventana de incógnito** — la sesión vive en `localStorage`, así que
    docente y alumno no conviven en el mismo perfil.
 5. Elegir **Es mi primera vez**, escribir nombre y apellido más una contraseña de al menos 8
@@ -441,38 +470,29 @@ npm run reward -- 0 0xDireccionDelAlumno 5         # premiar (el alumno ya tiene
 
 ```
 contracts/CriptoClaseToken.sol   El contrato
-test/                            109 tests
-  CriptoClaseToken.ts              token, tope global, política de transferencias, propiedad
-  Classes.ts                       ciclo de vida de una clase y tope por clase
+test/                            107 tests
+  CriptoClaseToken.ts              token, tope global, política de transferencias, admin
+  Classes.ts                       ciclo de vida de una clase, código de invitación, tope por clase
   Enrollment.ts                    asientos, keystores, liberar un nombre
   RewardShop.ts                    catálogo y canjes, por clase
   Keystore.ts                      el cifrado AES-GCM, fuera del navegador
   StudentLifecycle.ts              cripto real + cadena real, de punta a punta
-  DerivationParity.ts              el script de deploy y la app derivan el mismo docente
-ignition/                        Despliegue; el docente es un parámetro requerido
-scripts/                         _chain, sync-contract, teacher-address, create-class,
-                                 seed-shop, reward
-dapp/src/lib/                    identity, keystore, passphrase, session, token, hooks
-dapp/src/components/             AccessScreen, JoinClass, ChangePasswordForm, TeacherClasses,
-                                 Roster, ClassQrCode, catálogo, historial, formularios
+ignition/                        Despliegue; el admin y el hash del código son parámetros
+scripts/                         _chain, sync-contract, create-class, seed-shop, reward
+dapp/src/lib/                    identity, keystore, session, token, hooks
+dapp/src/components/             AccessScreen, JoinClass, CreateClass, ChangePasswordForm,
+                                 TeacherClasses, Roster, ClassQrCode, catálogo, historial, formularios
 ```
 
 | Script | Qué hace |
 |---|---|
 | `npm test` | Corre la suite completa |
 | `npm run node` | Nodo local con gas a precio cero |
-| `npm run deploy:local` | Despliega y sincroniza la ABI en la dApp |
-| `npm run teacher:address` | Deriva la dirección del docente desde su frase |
-| `npm run class:create` | Abre una clase desde la terminal |
+| `npm run deploy:local` | Despliega, habilita el código de arranque y sincroniza la ABI |
+| `npm run class:create` | Abre una clase desde la terminal (cuenta dev = admin + docente) |
 | `npm run seed:shop` | Carga premios de ejemplo en una clase |
 | `npm run reward` | Premia a un alumno ya anotado |
 | `npm run sync:contract` | Copia ABI + dirección a la dApp |
-
-> `scripts/teacher-address.mjs` duplica las constantes de derivación de
-> `dapp/src/lib/identity.ts`. **Si cambia una, tiene que cambiar la otra** —
-> `test/DerivationParity.ts` existe para que eso no se rompa en silencio. Si se
-> desincronizan, el contrato queda desplegado a nombre de una dirección que nadie puede
-> firmar, y no hay vuelta atrás.
 
 > Los tests de la raíz importan dos módulos de la dApp (`identity.ts` y `keystore.ts`) usando
 > el mismo alias `@/` que usa el front end. Por eso `tsconfig.json` de la raíz declara
@@ -489,12 +509,13 @@ Huecos conocidos y deliberados, no descuidos.
   respuestas correctas no pueden vivir en un lugar público.
 - **El tope global de emisión no se puede configurar desde la interfaz**, solo al desplegar.
   El tope **por clase** sí se elige al crear cada clase.
-- **No hay recuperación de la frase del docente.** Es una consecuencia del diseño, no un bug.
-- **No hay recuperación de la contraseña de un alumno.** Solo `releaseSeat`, que libera el
-  nombre y deja el saldo viejo inalcanzable. También es consecuencia del diseño.
+- **No hay recuperación de contraseña, ni del docente ni del alumno.** Nadie tiene una copia:
+  ni el admin, ni el contrato. Un alumno tiene `releaseSeat` (libera el nombre y deja el saldo
+  viejo inalcanzable); un docente que olvida su contraseña pierde el manejo de sus clases. Es
+  una consecuencia del diseño, no un bug.
 - **El link de la clase ya no es un secreto, y no pretende serlo.** Con la contraseña puesta,
-  el `classId` no protege nada: cualquiera puede probar `#0`, `#1`, `#2` y anotarse en una
-  clase ajena. Anotarse no otorga nada, y el docente tiene `setClassOpen` para cerrar la
+  el nombre en el link no protege nada: cualquiera puede probar nombres (o un `#0`) y anotarse
+  en una clase ajena. Anotarse no otorga nada, y el docente tiene `setClassOpen` para cerrar la
   inscripción una vez empezado el curso, más `releaseSeat` para echar a un colado. Aun así, es
   un hueco: no hay nada que impida el ruido, solo que sea inútil.
 - **Un alumno en dos clases tiene dos cuentas y dos contraseñas.** Los saldos quedan separados,
@@ -502,3 +523,72 @@ Huecos conocidos y deliberados, no descuidos.
 - **El listado se lee entero en cada refresco.** `getStudents`, `getRewards` y
   `getRedemptions` devuelven todo en una sola llamada, lo cual está bien para un aula y no
   escalaría a una facultad.
+
+
+
+
+
+
+
+
+
+
+
+  1) "¿Anda con otro nodo?" — depende de qué querés decir con "otro nodo"
+
+  Acá hay que separar DOS cosas que la palabra "distribuida" mezcla:
+
+  Caso A — otro nodo de la MISMA red (peer). Sí, anda perfecto. Eso es LITERALMENTE lo que significa una blockchain
+  distribuida: muchos nodos que replican el mismo estado por consenso. Si levantás una red privada de verdad (varios
+  nodos geth/besu peereados), todos comparten el mismo contrato, los mismos saldos, todo. La dApp solo necesita apuntar
+  a la URL RPC de cualquiera de esos nodos y ve lo mismo. Un alumno se conecta al nodo del aula, otro al del
+  laboratorio, y ven el mismo saldo. Ese es el punto de la tecnología.
+
+  Caso B — otro nodo INDEPENDIENTE (otra cadena). No, no anda — y no debería. Si prendés un segundo hardhat node aparte,
+  es otro universo: otro estado, otro deploy, otros saldos. No se sincronizan porque no son la misma red. La clase que
+  creaste en uno no existe en el otro.
+
+  Y acá está el detalle honesto de HOY: mirá wagmi.ts y session.tsx — el transporte es http() sin URL, o sea
+  localhost:8545 fijo, y una sola cadena (id 31337). Ahora mismo esto es un solo nodo local, no una red distribuida
+  real. Para el Caso A de verdad, faltaría: montar la red multi-nodo con consenso, y hacer configurable la URL RPC en la
+  dApp (hoy está hardcodeada). La arquitectura lo permite sin drama — es infra, no un cambio de diseño.
+
+  2) Transferir CCL entre alumnos, como MetaMask — acá frená
+
+  Esto hoy está bloqueado a propósito, no es que falte. Mirá el contrato, línea 959:
+
+  solidity
+  if (!isMint && !isBurn && !_isTeacher[from] && !_isTeacher[to]) {
+      revert PeerTransferNotAllowed(from, to);
+  }
+
+  Un CCL significa una participación validada por el docente. Si dos alumnos pudieran transferirse tokens libremente, un
+  saldo dejaría de probar que se ganó algo — Pedro le "vende" 10 CCL a Juan, y ahora el saldo de Juan es mentira. Por
+  eso el token solo se mueve: docente→alumno (mint), alumno→canje (burn). Nada de alumno↔alumno.
+
+  Entonces "que funcione como MetaMask" NO es agregar un botón — es sacar esa regla, y eso cambia lo que el token ES. Es
+  una decisión tuya de producto, y es un fork real:
+
+  - Como está (recomendado para lo educativo): el saldo prueba mérito. No hay mercado negro de puntos entre pibes.
+  - Abierto tipo MetaMask: transferencia libre por dirección, pero el CCL pasa a ser una moneda común y corriente — el
+    saldo ya no significa "esto me lo gané en clase".
+
+  No lo toco hasta que me digas, porque romperías el invariante central del proyecto. ¿Querés abrir la transferencia
+  libre entre alumnos, o preferís mantener la regla de que el saldo = mérito?
+
+  3) "Cambio el link y sigue logueado" — está bien, y te explico por qué
+
+  Es correcto, y es a propósito. La sesión no vive en el link, vive en localStorage (criptoclase.session.v2), atada a tu
+  cuenta (tu clave privada), no a la clase.
+
+  Mirá cómo decide page.tsx qué mostrarte:
+  - Si NO hay sesión → muestra AccessScreen, y AHÍ el #link importa: sirve para elegir a qué clase te anotás.
+  - Si HAY sesión → muestra tu panel directo, usando session.classId. El # de la URL ni se lee.
+
+  O sea: el link solo manda antes de entrar. Una vez logueado, la app sigue tu sesión, no la URL. Por eso cambiar el #
+  no hace nada hasta que cerrás sesión.
+
+  ¿Por qué está diseñado así? Porque un alumno pertenece a una clase por cuenta. Cambiar de clase no es cambiar el link,
+  es cerrar sesión y entrar a la otra clase (que además tiene su propia cuenta y contraseña — dos clases, dos cuentas).
+  Si querés, se puede cambiar el comportamiento para que al cambiar el link estando logueado te pregunte "¿querés ir a
+  esta otra clase?", pero hoy la sesión gana a propósito.

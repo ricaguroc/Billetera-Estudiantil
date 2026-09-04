@@ -8,6 +8,9 @@ const MAX_SUPPLY = 1000n;
 const CLASS_NAME = "3ro B - Matematica";
 const CLASS_CAP = 500n;
 const BLOB = toHex(toBytes("encrypted-key-blob-v1"));
+const CODE = "colegio-2026";
+const CODE_HASH = keccak256(toBytes(CODE));
+const TEACHER_NAME = "Ana Docente";
 
 /// Hashes a name the way the front end would: this contract never looks inside the
 /// hash, so any deterministic digest works for the test's purposes.
@@ -21,20 +24,32 @@ describe("CriptoClaseToken", async function () {
     await viem.getWalletClients();
 
   async function deployToken(maxSupply: bigint = MAX_SUPPLY) {
-    return viem.deployContract("CriptoClaseToken", [
+    const token = await viem.deployContract("CriptoClaseToken", [
       teacher.account.address,
       maxSupply,
     ]);
+    // The deployer is the admin; enabling one invite code is what lets a teacher open a class.
+    await token.write.setClassCode([CODE_HASH, true]);
+    return token;
   }
 
   /// A token with one open class whose cap comfortably exceeds `maxSupply`, so tests
-  /// that push toward the *global* ceiling never trip the per-class one first.
+  /// that push toward the *global* ceiling never trip the per-class one first. The first
+  /// signer opens it with the invite code, so it is both the admin and this class's teacher.
   async function deployWithClass(
     maxSupply: bigint = MAX_SUPPLY,
     classCap: bigint = CLASS_CAP,
   ) {
     const token = await deployToken(maxSupply);
-    await token.write.createClass([CLASS_NAME, classCap]);
+    await token.write.createClass([
+      CLASS_NAME,
+      classCap,
+      CODE,
+      keccak256(toBytes(CLASS_NAME)),
+      nameHash(TEACHER_NAME),
+      TEACHER_NAME,
+      BLOB,
+    ]);
     return token;
   }
 
@@ -133,7 +148,7 @@ describe("CriptoClaseToken", async function () {
           account: student.account,
         }),
         token,
-        "OwnableUnauthorizedAccount",
+        "NotClassTeacher",
       );
     });
 
@@ -243,8 +258,11 @@ describe("CriptoClaseToken", async function () {
     });
   });
 
-  describe("handing the class over to another teacher", function () {
-    it("does not change the owner until the new teacher accepts", async function () {
+  describe("administering the deployment", function () {
+    // Ownership is the ADMIN role now, not a teacher: it governs which invite codes are
+    // enabled, and nothing about any class. Handover stays two-step so a mistyped address
+    // cannot orphan it.
+    it("does not change the admin until the new one accepts", async function () {
       const token = await deployToken();
 
       await token.write.transferOwnership([newTeacher.account.address]);
@@ -259,43 +277,7 @@ describe("CriptoClaseToken", async function () {
       );
     });
 
-    it("keeps the outgoing teacher in charge while the transfer is pending", async function () {
-      const token = await deployWithClass();
-      await enroll(token, student.account, "Juan Perez");
-
-      await token.write.transferOwnership([newTeacher.account.address]);
-
-      await viem.assertions.revertWithCustomError(
-        token.write.rewardParticipation([0n, student.account.address, 1n], {
-          account: newTeacher.account,
-        }),
-        token,
-        "OwnableUnauthorizedAccount",
-      );
-
-      await token.write.rewardParticipation([0n, student.account.address, 1n]);
-      assert.equal(await token.read.balanceOf([student.account.address]), 1n);
-    });
-
-    it("hands over control once the new teacher accepts", async function () {
-      const token = await deployWithClass();
-      await enroll(token, student.account, "Juan Perez");
-
-      await token.write.transferOwnership([newTeacher.account.address]);
-      await token.write.acceptOwnership({ account: newTeacher.account });
-
-      assert.equal(
-        await token.read.owner(),
-        getAddress(newTeacher.account.address),
-      );
-
-      await token.write.rewardParticipation([0n, student.account.address, 2n], {
-        account: newTeacher.account,
-      });
-      assert.equal(await token.read.balanceOf([student.account.address]), 2n);
-    });
-
-    it("only lets the nominated teacher accept", async function () {
+    it("only lets the nominated admin accept", async function () {
       const token = await deployToken();
 
       await token.write.transferOwnership([newTeacher.account.address]);
@@ -307,27 +289,51 @@ describe("CriptoClaseToken", async function () {
       );
     });
 
-    it("moves the transfer policy along with ownership", async function () {
-      const token = await deployWithClass();
-      await enroll(token, student.account, "Juan Perez");
-      await token.write.rewardParticipation([0n, student.account.address, 5n]);
+    it("hands over the invite codes once the new admin accepts", async function () {
+      const token = await deployToken();
 
       await token.write.transferOwnership([newTeacher.account.address]);
       await token.write.acceptOwnership({ account: newTeacher.account });
 
-      // The old teacher is now just another address: sending to them is a peer transfer.
-      await viem.assertions.revertWithCustomError(
-        token.write.transfer([teacher.account.address, 1n], {
-          account: student.account,
-        }),
-        token,
-        "PeerTransferNotAllowed",
+      assert.equal(
+        await token.read.owner(),
+        getAddress(newTeacher.account.address),
       );
 
-      await token.write.transfer([newTeacher.account.address, 1n], {
-        account: student.account,
+      // The old admin can no longer enable codes; the new one can.
+      await viem.assertions.revertWithCustomError(
+        token.write.setClassCode([nameHash("another-code"), true]),
+        token,
+        "OwnableUnauthorizedAccount",
+      );
+
+      await token.write.setClassCode([nameHash("another-code"), true], {
+        account: newTeacher.account,
       });
-      assert.equal(await token.read.balanceOf([student.account.address]), 4n);
+      assert.equal(
+        await token.read.isClassCodeEnabled([nameHash("another-code")]),
+        true,
+      );
+    });
+
+    it("does not move class teaching with the admin role", async function () {
+      const token = await deployWithClass();
+      await enroll(token, student.account, "Juan Perez");
+
+      await token.write.transferOwnership([newTeacher.account.address]);
+      await token.write.acceptOwnership({ account: newTeacher.account });
+
+      // The teacher who opened the class still runs it; the new admin has no say there.
+      await viem.assertions.revertWithCustomError(
+        token.write.rewardParticipation([0n, student.account.address, 1n], {
+          account: newTeacher.account,
+        }),
+        token,
+        "NotClassTeacher",
+      );
+
+      await token.write.rewardParticipation([0n, student.account.address, 1n]);
+      assert.equal(await token.read.balanceOf([student.account.address]), 1n);
     });
   });
 });

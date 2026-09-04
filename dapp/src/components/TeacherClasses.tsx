@@ -3,8 +3,10 @@
 import { useState } from "react";
 import { useWaitForTransactionReceipt } from "wagmi";
 
-import { useClasses } from "@/lib/useClasses";
+import { classNameHash } from "@/lib/keystore";
+import { useSession } from "@/lib/session";
 import { useTokenWrite } from "@/lib/useTokenWrite";
+import { useTeacherClasses } from "@/lib/useClasses";
 
 type Props = {
   selectedClassId: number | null;
@@ -19,23 +21,44 @@ type Props = {
  * rewards, redemptions, the class QR code — scopes itself to that choice.
  */
 export function TeacherClasses({ selectedClassId, onSelect }: Props) {
-  const { classes, isLoading } = useClasses();
+  const { session } = useSession();
+  const { classes, isLoading } = useTeacherClasses(session?.account.address);
 
   const [name, setName] = useState("");
   const [cap, setCap] = useState("100");
+  const [code, setCode] = useState("");
 
   const { write, hash, isPending, error } = useTokenWrite();
   const { isLoading: isConfirming } = useWaitForTransactionReceipt({ hash });
 
   const parsedCap = Number(cap);
-  const isValid = name.trim().length > 0 && Number.isInteger(parsedCap) && parsedCap > 0;
+  const isValid =
+    name.trim().length > 0 &&
+    code.trim().length > 0 &&
+    Number.isInteger(parsedCap) &&
+    parsedCap > 0;
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!isValid) return;
+    if (!isValid || !session?.nameHash) return;
 
-    write({ functionName: "createClass", args: [name.trim(), BigInt(parsedCap)] });
+    // The teacher is already registered, so their keystore stays as it is: the contract
+    // ignores an empty blob once a name is on chain. The invite code is still required —
+    // opening any class needs one, even for a teacher who already runs others.
+    write({
+      functionName: "createClass",
+      args: [
+        name.trim(),
+        BigInt(parsedCap),
+        code.trim(),
+        classNameHash(name.trim()),
+        session.nameHash,
+        session.displayName,
+        "0x",
+      ],
+    });
     setName("");
+    setCode("");
   }
 
   return (
@@ -82,6 +105,13 @@ export function TeacherClasses({ selectedClassId, onSelect }: Props) {
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="Nombre de la clase"
+          className="rounded border px-3 py-2 text-sm"
+        />
+
+        <input
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          placeholder="Código del colegio"
           className="rounded border px-3 py-2 text-sm"
         />
 
