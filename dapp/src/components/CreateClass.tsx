@@ -37,7 +37,7 @@ export function CreateClass() {
       functionName: "createClass",
       args: [
         pending.name,
-        BigInt(pending.cap),
+        BigInt(pending.initialSupply),
         pending.code,
         classNameHash(pending.name),
         nameHash,

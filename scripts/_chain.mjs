@@ -107,7 +107,7 @@ export async function requireClass(publicClient, token, raw) {
   const classId = Number(raw);
   if (!Number.isInteger(classId) || classId < 0 || classId >= classes.length) {
     const known = classes
-      .map((class_, id) => `  ${id}  ${class_.name} (${class_.minted}/${class_.cap})`)
+      .map((class_, id) => `  ${id}  ${class_.name} (${class_.issued} CCL issued)`)
       .join("\n");
     throw new Error(`No class with id "${raw}". Classes on this contract:\n${known}`);
   }

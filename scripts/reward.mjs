@@ -97,6 +97,7 @@ async function grant() {
   console.log(`  CCL balance : ${balance}`);
   console.log(`  ETH balance : ${formatEther(ethBalance)}`);
   // Counts every participation the class ever issued, including ones already spent on a
-  // reward — which is what the cap is measured against.
-  console.log(`  Class issued: ${updated.minted}/${updated.cap}`);
+  // reward. Rewarding no longer mints, so `issued` does not move here; what moves is the
+  // teacher's balance, which is the figure that actually limits the next reward.
+  console.log(`  Class issued (total ever minted): ${updated.issued}`);
 }

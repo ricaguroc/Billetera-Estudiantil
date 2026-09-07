@@ -6,7 +6,7 @@ import { getAddress, keccak256, toBytes, toHex } from "viem";
 
 const MAX_SUPPLY = 1000n;
 const CLASS_NAME = "3ro B - Matematica";
-const CLASS_CAP = 500n;
+const CLASS_INITIAL_SUPPLY = 500n;
 const BLOB = toHex(toBytes("encrypted-key-blob-v1"));
 const CODE = "colegio-2026";
 const CODE_HASH = keccak256(toBytes(CODE));
@@ -33,17 +33,19 @@ describe("CriptoClaseToken", async function () {
     return token;
   }
 
-  /// A token with one open class whose cap comfortably exceeds `maxSupply`, so tests
-  /// that push toward the *global* ceiling never trip the per-class one first. The first
-  /// signer opens it with the invite code, so it is both the admin and this class's teacher.
+  /// A token with one open class whose initial supply comfortably sits under
+  /// `maxSupply`, so tests that push toward the *global* ceiling never trip on the class
+  /// allocation first. The first signer opens it with the invite code, so it is both the
+  /// admin and this class's teacher — and creating the class mints `initialSupply`
+  /// straight to that teacher's balance.
   async function deployWithClass(
     maxSupply: bigint = MAX_SUPPLY,
-    classCap: bigint = CLASS_CAP,
+    initialSupply: bigint = CLASS_INITIAL_SUPPLY,
   ) {
     const token = await deployToken(maxSupply);
     await token.write.createClass([
       CLASS_NAME,
-      classCap,
+      initialSupply,
       CODE,
       keccak256(toBytes(CLASS_NAME)),
       nameHash(TEACHER_NAME),
@@ -100,16 +102,22 @@ describe("CriptoClaseToken", async function () {
       await assert.rejects(deployToken(0n), /ERC20InvalidCap/);
     });
 
-    it("sits above every per-class cap: exhausting it reverts even when the class still has room", async function () {
-      // Global ceiling of 10, but the class itself could issue up to 1000 — so hitting
-      // this revert proves it is the *global* cap, not the class's, that stopped the mint.
-      const token = await deployWithClass(10n, 1000n);
-      await enroll(token, student.account, "Juan Perez");
-
-      await token.write.rewardParticipation([0n, student.account.address, 10n]);
+    it("sits above every class's allocation: opening a class that asks for more than it leaves reverts", async function () {
+      // Global ceiling of 10, but the class itself asks to be opened with 1000 — since
+      // there is no per-class cap any more, only the *global* ERC20Capped ceiling can be
+      // the reason this reverts.
+      const token = await deployToken(10n);
 
       await viem.assertions.revertWithCustomError(
-        token.write.rewardParticipation([0n, student.account.address, 1n]),
+        token.write.createClass([
+          CLASS_NAME,
+          1000n,
+          CODE,
+          keccak256(toBytes(CLASS_NAME)),
+          nameHash(TEACHER_NAME),
+          TEACHER_NAME,
+          BLOB,
+        ]),
         token,
         "ERC20ExceededCap",
       );
@@ -123,8 +131,37 @@ describe("CriptoClaseToken", async function () {
 
       await token.write.rewardParticipation([0n, student.account.address, 1n]);
 
+      // No longer minted: the token moves out of the teacher's own balance, so total
+      // supply stays exactly what createClass put into circulation.
       assert.equal(await token.read.balanceOf([student.account.address]), 1n);
-      assert.equal(await token.read.totalSupply(), 1n);
+      assert.equal(
+        await token.read.balanceOf([teacher.account.address]),
+        CLASS_INITIAL_SUPPLY - 1n,
+      );
+      assert.equal(await token.read.totalSupply(), CLASS_INITIAL_SUPPLY);
+    });
+
+    it("reverts once the teacher has given away the whole class allocation", async function () {
+      const token = await deployWithClass(MAX_SUPPLY, 5n);
+      await enroll(token, student.account, "Juan Perez");
+      await token.write.rewardParticipation([0n, student.account.address, 5n]);
+
+      await viem.assertions.revertWithCustomError(
+        token.write.rewardParticipation([0n, student.account.address, 1n]),
+        token,
+        "ERC20InsufficientBalance",
+      );
+    });
+
+    it("lets the teacher reward again once fundClass tops up an exhausted allocation", async function () {
+      const token = await deployWithClass(MAX_SUPPLY, 5n);
+      await enroll(token, student.account, "Juan Perez");
+      await token.write.rewardParticipation([0n, student.account.address, 5n]);
+
+      await token.write.fundClass([0n, 3n]);
+      await token.write.rewardParticipation([0n, student.account.address, 3n]);
+
+      assert.equal(await token.read.balanceOf([student.account.address]), 8n);
     });
 
     it("records every reward as an event so the class history stays auditable", async function () {
@@ -186,17 +223,9 @@ describe("CriptoClaseToken", async function () {
   });
 
   describe("transfer policy", function () {
-    /// Funds the teacher's own address so it has something to hand a student. Minting
-    /// only ever credits an enrolled address, so even the teacher must take a seat to
-    /// receive tokens directly — a deliberate consequence of the enrolment model, not
-    /// a special case carved out for them.
-    async function deployWithFundedTeacher() {
-      const token = await deployWithClass();
-      await enroll(token, teacher.account, "Teacher Demo");
-      await token.write.rewardParticipation([0n, teacher.account.address, 5n]);
-      return token;
-    }
-
+    /// createClass already minted the class's initial supply straight to the teacher,
+    /// so — unlike under the old mint-per-participation model — the teacher needs no
+    /// separate step to have something to hand a student.
     async function deployWithRewardedStudent() {
       const token = await deployWithClass();
       await enroll(token, student.account, "Juan Perez");
@@ -205,7 +234,7 @@ describe("CriptoClaseToken", async function () {
     }
 
     it("lets the teacher hand tokens to a student", async function () {
-      const token = await deployWithFundedTeacher();
+      const token = await deployWithClass();
 
       // The recipient need not be enrolled anywhere: transfer() only enforces that one
       // side of the movement is the teacher, not that the other side holds a seat.
@@ -224,11 +253,58 @@ describe("CriptoClaseToken", async function () {
         account: student.account,
       });
 
-      assert.equal(await token.read.balanceOf([teacher.account.address]), 2n);
+      // The teacher already held the rest of the class allocation (500 - 5 = 495)
+      // before this transfer; the 2 sent back land on top of that.
+      assert.equal(
+        await token.read.balanceOf([teacher.account.address]),
+        CLASS_INITIAL_SUPPLY - 3n,
+      );
       assert.equal(await token.read.balanceOf([student.account.address]), 3n);
     });
 
-    it("blocks a student from transferring tokens to another student", async function () {
+    it("lets a student trade with a classmate in the same class", async function () {
+      const token = await deployWithRewardedStudent();
+      await enroll(token, otherStudent.account, "Ana Gomez");
+
+      await token.write.transfer([otherStudent.account.address, 2n], {
+        account: student.account,
+      });
+
+      assert.equal(await token.read.balanceOf([student.account.address]), 3n);
+      assert.equal(
+        await token.read.balanceOf([otherStudent.account.address]),
+        2n,
+      );
+    });
+
+    it("blocks a student from transferring tokens to a student in a different class", async function () {
+      const token = await deployWithClass();
+      await token.write.createClass([
+        "Class B",
+        10n,
+        CODE,
+        keccak256(toBytes("Class B")),
+        nameHash("Otra Docente"),
+        "Otra Docente",
+        BLOB,
+      ]);
+      await enroll(token, student.account, "Juan Perez");
+      await token.write.enroll(
+        [1n, nameHash("Ana Gomez"), "Ana Gomez", BLOB],
+        { account: otherStudent.account },
+      );
+      await token.write.rewardParticipation([0n, student.account.address, 5n]);
+
+      await viem.assertions.revertWithCustomError(
+        token.write.transfer([otherStudent.account.address, 1n], {
+          account: student.account,
+        }),
+        token,
+        "PeerTransferNotAllowed",
+      );
+    });
+
+    it("blocks a student from transferring tokens to an address holding no seat anywhere", async function () {
       const token = await deployWithRewardedStudent();
 
       await viem.assertions.revertWithCustomError(

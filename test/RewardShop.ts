@@ -171,14 +171,17 @@ describe("CriptoClaseToken reward shop", async function () {
   });
 
   describe("redeeming a reward", function () {
-    it("burns the tokens the student pays with", async function () {
+    it("returns the tokens to the teacher instead of burning them", async function () {
       const token = await deployWithStockedShop();
 
       await token.write.redeem([0n], { account: student.account });
 
+      // The class was opened with 100 CCL (deployWithClass's default cap/initial
+      // supply); the 10 the student spends here come straight back to the teacher,
+      // so total supply never moves.
       assert.equal(await token.read.balanceOf([student.account.address]), 0n);
-      assert.equal(await token.read.totalSupply(), 0n);
-      assert.equal(await token.read.balanceOf([teacher.account.address]), 0n);
+      assert.equal(await token.read.balanceOf([teacher.account.address]), 100n);
+      assert.equal(await token.read.totalSupply(), 100n);
     });
 
     it("records who redeemed what, tagged with the reward's class, pending the teacher's delivery", async function () {
@@ -396,6 +399,42 @@ describe("CriptoClaseToken reward shop", async function () {
           (redemption: { classId: bigint }) => redemption.classId === 0n,
         ),
       );
+    });
+  });
+
+  describe("the circular economy", function () {
+    /// This is the property the whole redesign exists to create: CCL is no longer minted
+    /// per participation and burned per redemption, so a reward-then-redeem round trip
+    /// must leave total supply exactly where it started, with every coin accounted for
+    /// between the teacher and the student throughout.
+    it("returns the coins a student redeems, leaving total supply untouched", async function () {
+      const token = await deployWithClass(100n);
+      await enroll(token, 0n, student.account, "Juan Perez");
+      await token.write.createReward([0n, "Bonus", 30n, 1n]);
+
+      const totalSupply = await token.read.totalSupply();
+      assert.equal(totalSupply, 100n);
+      assert.equal(
+        (await token.read.balanceOf([teacher.account.address])) +
+          (await token.read.balanceOf([student.account.address])),
+        100n,
+      );
+
+      await token.write.rewardParticipation([0n, student.account.address, 30n]);
+
+      // Mid-flight: the coins moved from teacher to student, but the class's total
+      // stayed exactly the same.
+      assert.equal(await token.read.balanceOf([student.account.address]), 30n);
+      assert.equal(await token.read.balanceOf([teacher.account.address]), 70n);
+      assert.equal(await token.read.totalSupply(), totalSupply);
+
+      await token.write.redeem([0n], { account: student.account });
+
+      // The full circle: the same coins are back with the teacher, ready to fund the
+      // next round of participations, and not a single one was created or destroyed.
+      assert.equal(await token.read.balanceOf([student.account.address]), 0n);
+      assert.equal(await token.read.balanceOf([teacher.account.address]), 100n);
+      assert.equal(await token.read.totalSupply(), totalSupply);
     });
   });
 });

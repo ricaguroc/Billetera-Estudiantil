@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useWaitForTransactionReceipt } from "wagmi";
 
+import { revertErrorName } from "@/lib/token";
 import { useRoster } from "@/lib/useRoster";
 import { useTokenWrite } from "@/lib/useTokenWrite";
 
@@ -11,13 +12,17 @@ type Props = { classId: number };
 /**
  * Teacher-only form for rewarding a class participation.
  *
- * Rendering this is not a security measure: `rewardParticipation` is `onlyOwner`, so the
- * contract rejects anyone else regardless of what the UI shows. Hiding it is a usability
- * choice, not a guarantee.
+ * Rendering this is not a security measure: `rewardParticipation` is `onlyClassTeacher`, so
+ * the contract rejects anyone but the teacher who opened this class regardless of what the
+ * UI shows. Hiding it is a usability choice, not a guarantee.
  *
  * The teacher picks a name rather than an address. A student's address comes from a
  * randomly generated key, so it is a meaningless string nobody could match to a face —
  * which is exactly why the contract keeps a roster.
+ *
+ * A reward now moves CCL out of the teacher's own balance instead of minting it, so it can
+ * fail in a way it never used to: the teacher can simply run out. That reverts with
+ * `ERC20InsufficientBalance`, caught below and explained rather than shown as a raw revert.
  */
 export function RewardForm({ classId }: Props) {
   const { students, total, isLoading } = useRoster(classId);
@@ -37,6 +42,9 @@ export function RewardForm({ classId }: Props) {
   // Three distinct states, and conflating them is the classic dApp bug: the transaction is
   // being submitted, the network is mining, or the change is final on chain.
   const isBusy = isPending || isConfirming;
+
+  const isTeacherOutOfBalance =
+    error !== null && revertErrorName(error) === "ERC20InsufficientBalance";
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -104,11 +112,19 @@ export function RewardForm({ classId }: Props) {
           Otorgado. El saldo ya está en la cadena.
         </p>
       )}
-      {error && (
+      {isTeacherOutOfBalance ? (
         <p className="text-sm break-words text-red-500">
-          {/* Chain errors are verbose; the first line carries the actual reason. */}
-          {error.message.split("\n")[0]}
+          No quedan CCL disponibles para otorgar en esta clase. Se recupera
+          cuando un estudiante canjea una recompensa, o se puede emitir más
+          CCL desde el panel de clases.
         </p>
+      ) : (
+        error && (
+          <p className="text-sm break-words text-red-500">
+            {/* Chain errors are verbose; the first line carries the actual reason. */}
+            {error.message.split("\n")[0]}
+          </p>
+        )
       )}
     </form>
   );

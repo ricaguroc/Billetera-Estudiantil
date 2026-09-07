@@ -63,7 +63,7 @@ export type Session = {
    * the `createClass` transaction that both registers them and opens the class. `null`
    * for everyone else. `CreateClass` reads it and clears it once the class is on chain.
    */
-  pendingClass: { code: string; name: string; cap: number } | null;
+  pendingClass: { code: string; name: string; initialSupply: number } | null;
 };
 
 type StoredSession = {
@@ -160,7 +160,7 @@ type SessionContextValue = {
     password: string,
     code: string,
     className: string,
-    cap: number,
+    initialSupply: number,
   ): Promise<Session>;
   /** Marks the staged class as opened, so `CreateClass` stops resubmitting it. */
   clearPendingClass(): void;
@@ -369,7 +369,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       password: string,
       code: string,
       className: string,
-      cap: number,
+      initialSupply: number,
     ) => {
       const nameHash = hashName(fullName);
 
@@ -420,7 +420,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         classId: null,
         nameHash,
         pendingKeystore: blob,
-        pendingClass: { code, name: className.trim(), cap },
+        pendingClass: { code, name: className.trim(), initialSupply },
       });
     },
     [remember],

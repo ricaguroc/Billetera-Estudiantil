@@ -171,6 +171,35 @@ describe("CriptoClaseToken enrollment", async function () {
       );
     });
 
+    it("rejects enrolling in a second class while already holding a seat in the first", async function () {
+      // One address, one seat, contract-wide: without this, an account sitting in two
+      // classes could bridge CCL from one class's supply into another's.
+      const token = await deployWithClass();
+      await token.write.createClass([
+        "Class B",
+        10n,
+        CODE,
+        keccak256(toBytes("Class B")),
+        nameHash("Otra Docente"),
+        "Otra Docente",
+        BLOB,
+      ]);
+      await token.write.enroll(
+        [0n, nameHash("Juan Perez"), "Juan Perez", BLOB],
+        { account: student.account },
+      );
+
+      await viem.assertions.revertWithCustomErrorWithArgs(
+        token.write.enroll(
+          [1n, nameHash("Juan en B"), "Juan en B", BLOB],
+          { account: student.account },
+        ),
+        token,
+        "AccountInAnotherClass",
+        [getAddress(student.account.address), 0n],
+      );
+    });
+
     it("rejects enrolling in a class that does not exist", async function () {
       const token = await deployToken();
 
@@ -362,6 +391,37 @@ describe("CriptoClaseToken enrollment", async function () {
       assert.equal(
         await token.read.balanceOf([otherStudent.account.address]),
         0n,
+      );
+    });
+
+    it("frees the address to enrol in a different class after the seat is released", async function () {
+      // releaseSeat clears `_classOfStudent` along with the roster entry, so the one
+      // seat this address holds contract-wide is genuinely freed, not just this seat.
+      const token = await deployWithClass();
+      await token.write.createClass([
+        "Class B",
+        10n,
+        CODE,
+        keccak256(toBytes("Class B")),
+        nameHash("Otra Docente"),
+        "Otra Docente",
+        BLOB,
+      ]);
+      const hash = nameHash("Juan Perez");
+      await token.write.enroll([0n, hash, "Juan Perez", BLOB], {
+        account: student.account,
+      });
+
+      await token.write.releaseSeat([0n, hash]);
+
+      await token.write.enroll(
+        [1n, nameHash("Juan en B"), "Juan en B", BLOB],
+        { account: student.account },
+      );
+
+      assert.equal(
+        await token.read.isEnrolled([1n, student.account.address]),
+        true,
       );
     });
 

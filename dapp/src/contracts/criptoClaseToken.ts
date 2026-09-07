@@ -6,7 +6,7 @@
  * The local node keeps no state on disk: restart it, redeploy, and this value changes.
  */
 export const criptoClaseTokenAddress =
-  "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9" as const;
+  "0xA51c1fc2f0D1a1b8494Ed1FE312d7C3a78Ed91C0" as const;
 
 /**
  * The contract's ABI: the description viem needs to turn a call like
@@ -52,27 +52,17 @@ export const criptoClaseTokenAbi = [
   {
     "inputs": [
       {
+        "internalType": "address",
+        "name": "account",
+        "type": "address"
+      },
+      {
         "internalType": "uint256",
         "name": "classId",
         "type": "uint256"
-      },
-      {
-        "internalType": "uint256",
-        "name": "cap",
-        "type": "uint256"
-      },
-      {
-        "internalType": "uint256",
-        "name": "attempted",
-        "type": "uint256"
       }
     ],
-    "name": "ClassCapExceeded",
-    "type": "error"
-  },
-  {
-    "inputs": [],
-    "name": "ClassCapMustBePositive",
+    "name": "AccountInAnotherClass",
     "type": "error"
   },
   {
@@ -111,6 +101,11 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "ClassNotFound",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "ClassSupplyMustBePositive",
     "type": "error"
   },
   {
@@ -224,6 +219,11 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "ERC20InvalidSpender",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "FundAmountMustBePositive",
     "type": "error"
   },
   {
@@ -555,11 +555,42 @@ export const criptoClaseTokenAbi = [
       {
         "indexed": false,
         "internalType": "uint256",
-        "name": "cap",
+        "name": "initialSupply",
         "type": "uint256"
       }
     ],
     "name": "ClassCreated",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "teacher",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "issued",
+        "type": "uint256"
+      }
+    ],
+    "name": "ClassFunded",
     "type": "event"
   },
   {
@@ -1015,7 +1046,7 @@ export const criptoClaseTokenAbi = [
       },
       {
         "internalType": "uint256",
-        "name": "cap",
+        "name": "initialSupply",
         "type": "uint256"
       },
       {
@@ -1149,6 +1180,24 @@ export const criptoClaseTokenAbi = [
         "internalType": "uint256",
         "name": "classId",
         "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "fundClass",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
       }
     ],
     "name": "getClass",
@@ -1162,12 +1211,7 @@ export const criptoClaseTokenAbi = [
           },
           {
             "internalType": "uint256",
-            "name": "cap",
-            "type": "uint256"
-          },
-          {
-            "internalType": "uint256",
-            "name": "minted",
+            "name": "issued",
             "type": "uint256"
           },
           {
@@ -1197,12 +1241,7 @@ export const criptoClaseTokenAbi = [
           },
           {
             "internalType": "uint256",
-            "name": "cap",
-            "type": "uint256"
-          },
-          {
-            "internalType": "uint256",
-            "name": "minted",
+            "name": "issued",
             "type": "uint256"
           },
           {
@@ -1243,12 +1282,7 @@ export const criptoClaseTokenAbi = [
           },
           {
             "internalType": "uint256",
-            "name": "cap",
-            "type": "uint256"
-          },
-          {
-            "internalType": "uint256",
-            "name": "minted",
+            "name": "issued",
             "type": "uint256"
           },
           {

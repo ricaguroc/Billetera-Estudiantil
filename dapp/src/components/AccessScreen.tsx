@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { isCompleteName } from "@/lib/identity";
 import { isAcceptablePassword, MIN_PASSWORD_LENGTH, WrongPasswordError } from "@/lib/keystore";
@@ -14,37 +14,9 @@ import {
   useSession,
 } from "@/lib/session";
 import { useClass, useClassIdByName } from "@/lib/useClasses";
+import { useClassFragment } from "@/lib/useClassFragment";
 
-/**
- * Reads which class this link points to from the URL fragment.
- *
- * The fragment used to carry a secret enrolment key, which is why it lived where a browser
- * never sends it to a server. That secret is gone — a password now protects each account,
- * so the classId here is just routing information, no more sensitive than a query string
- * would be. It stays in the fragment anyway so an old bookmark or QR code keeps resolving.
- *
- * Returns the raw fragment text — a class name slug (e.g. "3ro-b-matematica") or, for an
- * old link, a bare id. `useClassIdByName` turns it into a classId. `undefined` means the
- * fragment has not been read yet (first client render); `null` means it was empty.
- */
-function useClassFragment(): string | null | undefined {
-  const [fragment, setFragment] = useState<string | null | undefined>(undefined);
-
-  useEffect(() => {
-    const read = () => {
-      const raw = decodeURIComponent(window.location.hash.replace(/^#/, "")).trim();
-      setFragment(raw.length > 0 ? raw : null);
-    };
-
-    read();
-    window.addEventListener("hashchange", read);
-    return () => window.removeEventListener("hashchange", read);
-  }, []);
-
-  return fragment;
-}
-
-export function AccessScreen() {
+export function AccessScreen({ notice }: { notice?: ReactNode } = {}) {
   const [mode, setMode] = useState<"student" | "teacher">("student");
   const fragment = useClassFragment();
   // The link carries the class name; resolve it to the id everything else is keyed on. A
@@ -52,17 +24,21 @@ export function AccessScreen() {
   const classId = useClassIdByName(fragment);
 
   return (
-    <section className="flex w-full max-w-md flex-col gap-6">
-      {mode === "student" ? <StudentAccess classId={classId} /> : <TeacherSignIn />}
+    <>
+      {notice}
 
-      <button
-        type="button"
-        onClick={() => setMode(mode === "student" ? "teacher" : "student")}
-        className="self-center text-xs underline opacity-60"
-      >
-        {mode === "student" ? "Soy el/la docente" : "Soy estudiante"}
-      </button>
-    </section>
+      <section className="flex w-full max-w-md flex-col gap-6">
+        {mode === "student" ? <StudentAccess classId={classId} /> : <TeacherSignIn />}
+
+        <button
+          type="button"
+          onClick={() => setMode(mode === "student" ? "teacher" : "student")}
+          className="self-center text-xs underline opacity-60"
+        >
+          {mode === "student" ? "Soy el/la docente" : "Soy estudiante"}
+        </button>
+      </section>
+    </>
   );
 }
 
@@ -420,11 +396,11 @@ function TeacherCreateForm() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [className, setClassName] = useState("");
-  const [cap, setCap] = useState("100");
+  const [initialSupply, setInitialSupply] = useState("100");
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const parsedCap = Number(cap);
+  const parsedInitialSupply = Number(initialSupply);
   const passwordsMatch = password.length > 0 && password === confirmPassword;
   const isValid =
     code.trim().length > 0 &&
@@ -432,8 +408,8 @@ function TeacherCreateForm() {
     isAcceptablePassword(password) &&
     passwordsMatch &&
     className.trim().length > 0 &&
-    Number.isInteger(parsedCap) &&
-    parsedCap > 0;
+    Number.isInteger(parsedInitialSupply) &&
+    parsedInitialSupply > 0;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -444,7 +420,13 @@ function TeacherCreateForm() {
     try {
       // Staging only: this generates the key and checks the code. The class itself is
       // opened by the `createClass` transaction that `CreateClass` fires next.
-      await registerTeacherClass(fullName, password, code.trim(), className, parsedCap);
+      await registerTeacherClass(
+        fullName,
+        password,
+        code.trim(),
+        className,
+        parsedInitialSupply,
+      );
     } catch (cause) {
       if (cause instanceof InvalidClassCodeError) {
         setError("El código no es válido. Pedíselo a quien administra el sistema.");
@@ -518,11 +500,11 @@ function TeacherCreateForm() {
           />
         </label>
 
-        <label className="flex w-24 flex-col gap-1 text-xs opacity-70">
-          Tope
+        <label className="flex w-28 flex-col gap-1 text-xs opacity-70">
+          Suministro inicial
           <input
-            value={cap}
-            onChange={(event) => setCap(event.target.value)}
+            value={initialSupply}
+            onChange={(event) => setInitialSupply(event.target.value)}
             inputMode="numeric"
             className="rounded border px-3 py-2 text-base"
           />

@@ -15,11 +15,13 @@ function nameHash(name: string) {
 }
 
 /**
- * A single deployment now hosts many classes. Each one carries its own roster, its own
- * catalog, and — the sharpest edge of the redesign — its own supply cap tracked by a
- * `minted` counter that only ever grows. That counter, not `totalSupply()`, is what a
- * class's cap is checked against, so burning a reward away does not reopen room to mint.
- * This file pins that behaviour down, along with the class lifecycle around it.
+ * A single deployment now hosts many classes. Each one carries its own roster and its
+ * own catalog, but no supply cap of its own any more: `issued` is only a running record
+ * of how much CCL a class has ever had minted into it (its opening allocation plus every
+ * later top-up via `fundClass`), never a limit anything is checked against. What actually
+ * bounds a class is the teacher's own balance, because the coins now circulate instead of
+ * being minted per participation and burned per redemption. This file pins that behaviour
+ * down, along with the class lifecycle around it.
  */
 describe("CriptoClaseToken classes", async function () {
   const { viem } = await network.create();
@@ -47,7 +49,7 @@ describe("CriptoClaseToken classes", async function () {
   }
 
   describe("creating a class", function () {
-    it("opens a class with the requested name and cap", async function () {
+    it("opens a class with the requested name and mints its initial supply to the teacher", async function () {
       const token = await deployToken();
 
       await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
@@ -56,9 +58,11 @@ describe("CriptoClaseToken classes", async function () {
 
       const class_ = await token.read.getClass([0n]);
       assert.equal(class_.name, "3ro B - Matematica");
-      assert.equal(class_.cap, 50n);
-      assert.equal(class_.minted, 0n);
+      assert.equal(class_.issued, 50n);
       assert.equal(class_.open, true);
+
+      assert.equal(await token.read.balanceOf([teacher.account.address]), 50n);
+      assert.equal(await token.read.totalSupply(), 50n);
     });
 
     it("assigns ids in creation order and keeps them stable", async function () {
@@ -136,13 +140,13 @@ describe("CriptoClaseToken classes", async function () {
       );
     });
 
-    it("rejects a class with no cap", async function () {
+    it("rejects a class with no initial supply", async function () {
       const token = await deployToken();
 
       await viem.assertions.revertWithCustomError(
         token.write.createClass(["3ro B - Matematica", 0n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]),
         token,
-        "ClassCapMustBePositive",
+        "ClassSupplyMustBePositive",
       );
     });
 
@@ -348,64 +352,91 @@ describe("CriptoClaseToken classes", async function () {
     });
   });
 
-  describe("per-class supply cap", function () {
-    it("mints up to the cap and rejects the next unit", async function () {
+  describe("funding a class", function () {
+    it("mints more CCL into the teacher's balance and adds it to the class's issued total", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 5n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
-      await enroll(token, 0n, student.account, "Juan Perez");
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
-      await token.write.rewardParticipation([0n, student.account.address, 5n]);
-      assert.equal((await token.read.getClass([0n])).minted, 5n);
+      await token.write.fundClass([0n, 20n]);
 
-      await viem.assertions.revertWithCustomError(
-        token.write.rewardParticipation([0n, student.account.address, 1n]),
+      assert.equal(await token.read.balanceOf([teacher.account.address]), 70n);
+      assert.equal(await token.read.totalSupply(), 70n);
+      assert.equal((await token.read.getClass([0n])).issued, 70n);
+    });
+
+    it("announces every top-up so the ledger can be reconciled off-chain", async function () {
+      const token = await deployToken();
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+
+      await viem.assertions.emitWithArgs(
+        token.write.fundClass([0n, 20n]),
         token,
-        "ClassCapExceeded",
+        "ClassFunded",
+        [0n, getAddress(teacher.account.address), 20n, 70n],
       );
     });
 
-    it("keeps counting burned tokens toward the cap, unlike ERC20Capped", async function () {
-      // This is the deliberate difference the contract documents: `minted` never falls
-      // when a redemption burns tokens, so a class that hit its cap stays capped even
-      // after every token it ever issued has been spent back out of existence.
+    it("rejects funding a class with zero", async function () {
       const token = await deployToken();
-      await token.write.createClass(["3ro B - Matematica", 2n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
-      await enroll(token, 0n, student.account, "Juan Perez");
-      await token.write.createReward([0n, "Bonus", 2n, 1n]);
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
-      await token.write.rewardParticipation([0n, student.account.address, 2n]);
-      await token.write.redeem([0n], { account: student.account });
-
-      // Plain ERC20Capped would allow this: totalSupply() is back to zero. This class
-      // must not, because it already issued its full allotment of participations.
-      assert.equal(await token.read.totalSupply(), 0n);
       await viem.assertions.revertWithCustomError(
-        token.write.rewardParticipation([0n, student.account.address, 1n]),
+        token.write.fundClass([0n, 0n]),
         token,
-        "ClassCapExceeded",
+        "FundAmountMustBePositive",
       );
     });
 
-    it("keeps each class's cap independent of the others", async function () {
+    it("only lets the class's own teacher fund it", async function () {
       const token = await deployToken();
-      await token.write.createClass(["Class A", 1n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
-      await token.write.createClass(["Class B", 5n, CODE, keccak256(toBytes("Class B")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
-      await enroll(token, 0n, student.account, "Student A");
-      await enroll(token, 1n, otherStudent.account, "Student B");
+      await token.write.createClass(["3ro B - Matematica", 50n, CODE, keccak256(toBytes("3ro B - Matematica")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
 
-      await token.write.rewardParticipation([0n, student.account.address, 1n]);
       await viem.assertions.revertWithCustomError(
-        token.write.rewardParticipation([0n, student.account.address, 1n]),
+        token.write.fundClass([0n, 20n], { account: student.account }),
         token,
-        "ClassCapExceeded",
+        "NotClassTeacher",
+      );
+    });
+
+    it("rejects the teacher of a different class", async function () {
+      const token = await deployToken();
+      await token.write.createClass(["Class A", 50n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      // A different address opens Class B with the same code and becomes its own teacher.
+      await token.write.createClass(
+        ["Class B", 50n, CODE, keccak256(toBytes("Class B")), nameHash("Otra Docente"), "Otra Docente", BLOB],
+        { account: student.account },
       );
 
-      // Class A running out of room says nothing about class B.
-      await token.write.rewardParticipation([
-        1n,
-        otherStudent.account.address,
-        5n,
-      ]);
+      await viem.assertions.revertWithCustomError(
+        token.write.fundClass([0n, 20n], { account: student.account }),
+        token,
+        "NotClassTeacher",
+      );
+    });
+
+    it("rejects a class that does not exist", async function () {
+      const token = await deployToken();
+
+      await viem.assertions.revertWithCustomError(
+        token.write.fundClass([99n, 20n]),
+        token,
+        "ClassNotFound",
+      );
+    });
+
+    it("keeps each class's issued total, and its teacher's balance, independent of the others", async function () {
+      const token = await deployToken();
+      await token.write.createClass(["Class A", 10n, CODE, keccak256(toBytes("Class A")), nameHash(TEACHER_NAME), TEACHER_NAME, BLOB]);
+      await token.write.createClass(
+        ["Class B", 5n, CODE, keccak256(toBytes("Class B")), nameHash("Otra Docente"), "Otra Docente", BLOB],
+        { account: otherStudent.account },
+      );
+
+      // Topping up class A must not touch class B's own allocation or teacher.
+      await token.write.fundClass([0n, 40n]);
+
+      assert.equal((await token.read.getClass([0n])).issued, 50n);
+      assert.equal((await token.read.getClass([1n])).issued, 5n);
       assert.equal(
         await token.read.balanceOf([otherStudent.account.address]),
         5n,

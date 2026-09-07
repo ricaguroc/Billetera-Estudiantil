@@ -7,27 +7,47 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 
 /// @title CriptoClaseToken (CCL)
-/// @notice Educational participation rewards token with an on-chain reward shop.
-///         One CCL represents exactly one class participation validated by the teacher.
-///         It carries no economic value and is not intended for trading on any market.
+/// @notice Classroom currency with an on-chain reward shop. A teacher opens a class with a
+///         fixed allocation of CCL, pays students for participating, and gets those same
+///         coins back when they are spent in the shop. It carries no economic value and is
+///         not intended for trading on any market.
 /// @dev Ownership is two-step (`Ownable2Step`): handing the contract over to another
 ///      teacher requires the new one to accept, so a mistyped address cannot orphan it.
 ///
 ///      A single deployment hosts many classes. A class is the unit that matters to a
-///      teacher — its own roster, its own catalog, its own supply cap — while the token
-///      itself stays one ERC20, because a student earning in two classes simply holds two
-///      accounts (see the keystore section below) and their balances never mix.
+///      teacher — its own roster, its own catalog, its own money supply — while the token
+///      itself stays one ERC20.
+///
+///      THE ECONOMY. CCL is minted exactly twice: when a class opens, and when its teacher
+///      deliberately calls `fundClass`. Nothing else creates it and nothing destroys it.
+///      Rewarding a participation is a transfer out of the teacher's balance; redeeming a
+///      prize is a transfer back into it. The coins go round.
+///
+///      That makes a balance MONEY rather than a receipt. Classmates may pay each other, so
+///      holding CCL no longer proves the holder earned it — a deliberate trade, made because
+///      a currency the students cannot spend on each other is not a currency at all.
+///
+///      THE CLASS BOUNDARY BINDS STUDENTS, NOT TEACHERS. A student holds exactly one seat
+///      and can only ever pay a classmate or their own teacher, so money a class issued can
+///      never reach another class through a student. A teacher is trusted and is not fenced
+///      in: they may mint at will with `fundClass`, and one address teaching several classes
+///      holds ONE pooled balance, because an ERC20 keys balances by address and not by class.
+///      So `issued` is an honest record of what a class minted, not a promise about what is
+///      circulating in it. Fencing teachers in would close only half of that gap while
+///      advertising a guarantee this design cannot keep, which is worse than not claiming it.
 contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @notice A course the teacher runs. Position in the array is the id.
-    /// @dev `minted` only ever grows, including when tokens are later burned to pay for a
-    ///      reward. `cap` therefore means "participations this class may ever issue", not
-    ///      "participations currently outstanding". That is the stricter reading and the
-    ///      one a teacher expects; note it deliberately differs from `ERC20Capped`, whose
-    ///      cap is checked against `totalSupply()` and so relaxes every time a token burns.
+    /// @dev `issued` is the total ever minted into this class: the allocation made when it
+    ///      was opened plus every later top-up. It only grows, and it is a record rather
+    ///      than a limit -- nothing is ever checked against it.
+    ///
+    ///      What actually bounds a class is the teacher's own balance. CCL is no longer
+    ///      minted per participation: the coins circulate. The teacher pays students out of
+    ///      the class allocation, students pay the teacher back when they redeem, and the
+    ///      same coins go around again. Scarcity is what makes a price mean something.
     struct Class {
         string name;
-        uint256 cap;
-        uint256 minted;
+        uint256 issued;
         bool open;
     }
 
@@ -144,6 +164,13 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @dev Answers "is this address enrolled here" without walking the roster.
     mapping(uint256 classId => mapping(address account => bool)) private _enrolled;
 
+    /// @dev The one class an address holds a seat in, stored as `classId + 1` so that 0
+    ///      keeps meaning "not a student anywhere". An address may hold exactly one seat on
+    ///      the whole contract. That is what lets the transfer policy answer "are these two
+    ///      classmates?" in a single read -- and, more to the point, what stops a student
+    ///      sitting in two classes from bridging tokens between them.
+    mapping(address account => uint256 classIdPlusOne) private _classOfStudent;
+
     /// @dev The teacher who created each class and is the only one who may administer it.
     ///      Set once in `createClass` and never changed: a class belongs to whoever opened it.
     mapping(uint256 classId => address teacher) private _teacherOf;
@@ -175,16 +202,18 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @notice Rewarding zero tokens would only produce a meaningless entry in the history.
     error RewardAmountMustBePositive();
 
-    /// @notice Tokens may only move between the teacher and a student, never between students.
+    /// @notice A transfer the policy forbids: neither side is a teacher and the two
+    ///         accounts do not share a class. Classmates may trade; strangers may not.
     error PeerTransferNotAllowed(address from, address to);
 
     error ClassNameRequired();
-    error ClassCapMustBePositive();
+    error ClassSupplyMustBePositive();
     /// @notice A class name (by its hash) is already taken, so it cannot be reused.
     error ClassNameAlreadyTaken(bytes32 classNameHash);
     error ClassNotFound(uint256 classId);
     error ClassClosed(uint256 classId);
-    error ClassCapExceeded(uint256 classId, uint256 cap, uint256 attempted);
+    /// @notice Issuing zero extra CCL would be a no-op with a misleading event.
+    error FundAmountMustBePositive();
 
     error RewardNameRequired();
     error RewardCostMustBePositive();
@@ -217,6 +246,9 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     error AccountAlreadyEnrolled(uint256 classId, address account);
     error NotSeatOwner(uint256 classId, bytes32 nameHash, address caller);
     error NotEnrolled(uint256 classId, address account);
+    /// @notice One address, one seat. Enrolling again from an account that already sits in
+    ///         a class would open a route for tokens to leak from one class into another.
+    error AccountInAnotherClass(address account, uint256 classId);
 
     /// @notice Emitted when a teacher opens a class. `teacher` is the account that created
     ///         it and the only one who may administer it thereafter.
@@ -224,9 +256,20 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         uint256 indexed classId,
         address indexed teacher,
         string name,
-        uint256 cap
+        uint256 initialSupply
     );
     event ClassOpenChanged(uint256 indexed classId, bool open);
+
+    /// @notice Emitted when a teacher issues more CCL into a class they already run.
+    /// @dev Deliberately its own event rather than a silent side effect of rewarding.
+    ///      Creating money is the one act in this economy that is not a transfer, so it is
+    ///      the one act that should be impossible to miss in the log.
+    event ClassFunded(
+        uint256 indexed classId,
+        address indexed teacher,
+        uint256 amount,
+        uint256 issued
+    );
 
     /// @notice Emitted when the admin enables or disables an invite code (by its hash).
     event ClassCodeChanged(bytes32 indexed codeHash, bool enabled);
@@ -351,8 +394,11 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     ///      Opening a second class reuses that keystore: pass the same `teacherNameHash`
     ///      and an empty `teacherBlob`, and the already-stored key is left untouched.
     ///
+    ///      Opening a class also mints its money supply, once, into the teacher's balance.
+    ///      This is the only place CCL is created other than `fundClass`.
+    ///
     /// @param name Label shown to the teacher, e.g. "3ro B - Matematica".
-    /// @param cap Participations this class may ever issue.
+    /// @param initialSupply CCL minted to the teacher to run the class with.
     /// @param code The invite code, in the clear. Checked against the enabled hashes.
     /// @param classNameHash Hash of the name's slug, computed off chain. Its uniqueness is
     ///        enforced here so a link can carry the name and resolve to one class.
@@ -362,7 +408,7 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @return classId Id assigned to the new class.
     function createClass(
         string calldata name,
-        uint256 cap,
+        uint256 initialSupply,
         string calldata code,
         bytes32 classNameHash,
         bytes32 teacherNameHash,
@@ -375,8 +421,8 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         if (bytes(name).length == 0) {
             revert ClassNameRequired();
         }
-        if (cap == 0) {
-            revert ClassCapMustBePositive();
+        if (initialSupply == 0) {
+            revert ClassSupplyMustBePositive();
         }
         if (_classByName[classNameHash] != 0) {
             revert ClassNameAlreadyTaken(classNameHash);
@@ -386,13 +432,46 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
 
         classId = _classes.length;
 
-        _classes.push(Class({name: name, cap: cap, minted: 0, open: true}));
+        _classes.push(Class({name: name, issued: initialSupply, open: true}));
         _teacherOf[classId] = msg.sender;
         _classesOf[msg.sender].push(classId);
         // classId + 1, so 0 keeps meaning "unused" for names that were never taken.
         _classByName[classNameHash] = classId + 1;
 
-        emit ClassCreated(classId, msg.sender, name, cap);
+        // The class's whole money supply, handed to the teacher to distribute. Bounded by
+        // the global ERC20Capped ceiling, which reverts with ERC20ExceededCap.
+        _mint(msg.sender, initialSupply);
+
+        emit ClassCreated(classId, msg.sender, name, initialSupply);
+    }
+
+    /// @notice Issues more CCL into a class the caller teaches.
+    ///
+    /// @dev The pressure valve on a fixed supply. Without it a class whose students hoard
+    ///      their CCL would simply stall: the teacher would have nothing left to reward
+    ///      with and no way to get any.
+    ///
+    ///      It is a separate, explicit call on purpose. Rewarding a student moves money
+    ///      that already exists; this creates money that did not. Keeping the two apart is
+    ///      the whole lesson -- a central bank does not print a note every time somebody
+    ///      buys bread. It prints when it decides to, and the decision is on the record.
+    ///
+    /// @param classId Class being funded. Only its own teacher may call this.
+    /// @param amount Extra CCL to mint into the teacher's balance.
+    function fundClass(
+        uint256 classId,
+        uint256 amount
+    ) external onlyClassTeacher(classId) {
+        if (amount == 0) {
+            revert FundAmountMustBePositive();
+        }
+
+        Class storage class_ = _classes[classId];
+        class_.issued += amount;
+
+        _mint(msg.sender, amount);
+
+        emit ClassFunded(classId, msg.sender, amount, class_.issued);
     }
 
     /// @notice Closes a class to new enrolments, or reopens it.
@@ -510,6 +589,13 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         if (_enrolled[classId][msg.sender]) {
             revert AccountAlreadyEnrolled(classId, msg.sender);
         }
+        // One address, one seat, contract wide. An account sitting in two classes could
+        // take CCL from a classmate in one and hand it to a classmate in the other, and
+        // the per-class supply would stop meaning anything.
+        uint256 existing = _classOfStudent[msg.sender];
+        if (existing != 0) {
+            revert AccountInAnotherClass(msg.sender, existing - 1);
+        }
 
         uint256 seat = _students[classId].length;
 
@@ -525,6 +611,8 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         });
 
         _enrolled[classId][msg.sender] = true;
+        // classId + 1, so 0 keeps meaning "holds no seat".
+        _classOfStudent[msg.sender] = classId + 1;
 
         emit StudentEnrolled(classId, msg.sender, nameHash, name);
     }
@@ -590,6 +678,9 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
 
         _students[classId][keystore.seat].active = false;
         _enrolled[classId][previous] = false;
+        // Frees the address to enrol again, here or elsewhere. Its balance stays behind and
+        // stays unreachable -- see the warning above.
+        delete _classOfStudent[previous];
 
         delete _keystores[classId][nameHash];
 
@@ -600,10 +691,11 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     // Participations
     // ---------------------------------------------------------------------------------
 
-    /// @notice Mints tokens to a student in exchange for participating in class.
-    /// @dev Reverts on a zero address receiver (ERC20InvalidReceiver) and once the global
-    ///      ceiling is reached (ERC20ExceededCap); both checks live in OpenZeppelin. The
-    ///      per-class cap is checked here, before either of them.
+    /// @notice Pays a student out of the teacher's balance for participating in class.
+    /// @dev No longer mints. The teacher spends from the allocation the class was opened
+    ///      with, so rewarding is bounded by money that already exists. Running dry reverts
+    ///      with ERC20InsufficientBalance, and the answer is either to wait for redemptions
+    ///      to come back or to call `fundClass`.
     /// @param classId Class the participation belongs to.
     /// @param student Address of the student being rewarded.
     /// @param amount Number of participations being credited.
@@ -619,16 +711,7 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
             revert NotEnrolled(classId, student);
         }
 
-        Class storage class_ = _classes[classId];
-        uint256 minted = class_.minted + amount;
-
-        if (minted > class_.cap) {
-            revert ClassCapExceeded(classId, class_.cap, minted);
-        }
-
-        class_.minted = minted;
-
-        _mint(student, amount);
+        _transfer(msg.sender, student, amount);
 
         emit ParticipationRewarded(classId, student, amount);
     }
@@ -697,8 +780,8 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @notice Pays for a reward with the caller's participations.
     /// @dev Payment and intent travel in the same transaction. A bare transfer would
     ///      move the right amount while leaving no record of what it was meant to buy.
-    ///      The tokens are burned rather than sent to the teacher, so a balance keeps
-    ///      meaning "participations earned but not yet spent".
+    ///      The cost goes back to the class's teacher rather than being burned, which is
+    ///      what closes the circle: the same coins fund the next round of participations.
     ///      Reverts with ERC20InsufficientBalance when the student cannot afford it.
     /// @param rewardId Id of the reward being claimed.
     /// @return redemptionId Id assigned to the new redemption record.
@@ -739,7 +822,7 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         );
         _classRedemptions[classId].push(redemptionId);
 
-        _burn(msg.sender, cost);
+        _transfer(msg.sender, _teacherOf[classId], cost);
 
         emit RewardRedeemed(redemptionId, msg.sender, rewardId, cost);
     }
@@ -942,22 +1025,37 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     ///      rule here instead of in transfer() is what closes the approve/transferFrom
     ///      route that would otherwise let two students trade behind the teacher's back.
     ///
-    ///      One CCL means one participation validated by the teacher. If students could
-    ///      trade with each other, a balance would no longer prove anything was earned.
+    ///      Classmates may now trade freely with each other. That is a deliberate change of
+    ///      meaning: a balance no longer proves the holder earned it, because a student can
+    ///      be handed CCL by a peer. CCL stopped being a receipt and became money.
     ///
-    ///      Minting and burning pass through untouched: minting is already restricted to
-    ///      the teacher by rewardParticipation, and burning is how redemptions are paid.
+    ///      What the rule enforces on STUDENTS is the class boundary. Each class is minted its
+    ///      own supply, so a student-to-student transfer across classes would quietly move one
+    ///      class's money into another. Since an address may hold at most one seat, "same
+    ///      class" is a single lookup in `_classOfStudent`.
     ///
-    ///      With classes now owned by many different teachers, "is a teacher" can no longer
-    ///      mean "is the one owner". It is answered by `_isTeacher`, set when an address
-    ///      opens its first class, so a movement is allowed exactly when a teacher sits on
-    ///      one side of it — which is what still forbids two students from trading.
+    ///      A teacher on either side is always allowed, and that is deliberately NOT fenced to
+    ///      their own classes. It could be, but it would not buy the invariant it looks like it
+    ///      buys: a teacher running two classes already holds one pooled balance for both, and
+    ///      can mint more whenever they like. Half an invariant read as a whole one is worse
+    ///      than none, so the honest rule is "teachers are trusted, students are not".
+    ///
+    ///      Teachers are identified by `_isTeacher` rather than by one global owner, because
+    ///      every class has its own.
+    ///
+    ///      Minting and burning pass through untouched.
     function _update(address from, address to, uint256 value) internal override {
         bool isMint = from == address(0);
         bool isBurn = to == address(0);
 
         if (!isMint && !isBurn && !_isTeacher[from] && !_isTeacher[to]) {
-            revert PeerTransferNotAllowed(from, to);
+            uint256 fromClass = _classOfStudent[from];
+
+            // A 0 on either side means that account holds no seat at all, so the two can
+            // never match and the transfer is refused — which is the behaviour we want.
+            if (fromClass == 0 || fromClass != _classOfStudent[to]) {
+                revert PeerTransferNotAllowed(from, to);
+            }
         }
 
         super._update(from, to, value);

@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { useWaitForTransactionReceipt } from "wagmi";
+import { useReadContract, useWaitForTransactionReceipt } from "wagmi";
 
 import { classNameHash } from "@/lib/keystore";
 import { useSession } from "@/lib/session";
-import { useTokenWrite } from "@/lib/useTokenWrite";
+import { type Class, token } from "@/lib/token";
 import { useTeacherClasses } from "@/lib/useClasses";
+import { useTokenWrite } from "@/lib/useTokenWrite";
 
 type Props = {
   selectedClassId: number | null;
@@ -22,21 +23,32 @@ type Props = {
  */
 export function TeacherClasses({ selectedClassId, onSelect }: Props) {
   const { session } = useSession();
-  const { classes, isLoading } = useTeacherClasses(session?.account.address);
+  const teacherAddress = session?.account.address;
+  const { classes, isLoading } = useTeacherClasses(teacherAddress);
+
+  // What actually bounds a teacher now: CCL no longer has a per-class mint, it is
+  // transferred out of this balance every time a participation is rewarded. `issued` on
+  // each class below is only a record of what was ever put in, never a limit.
+  const { data: balance, isLoading: isBalanceLoading } = useReadContract({
+    ...token,
+    functionName: "balanceOf",
+    args: teacherAddress ? [teacherAddress] : undefined,
+    query: { enabled: Boolean(teacherAddress), refetchInterval: 4000 },
+  });
 
   const [name, setName] = useState("");
-  const [cap, setCap] = useState("100");
+  const [initialSupply, setInitialSupply] = useState("100");
   const [code, setCode] = useState("");
 
   const { write, hash, isPending, error } = useTokenWrite();
   const { isLoading: isConfirming } = useWaitForTransactionReceipt({ hash });
 
-  const parsedCap = Number(cap);
+  const parsedInitialSupply = Number(initialSupply);
   const isValid =
     name.trim().length > 0 &&
     code.trim().length > 0 &&
-    Number.isInteger(parsedCap) &&
-    parsedCap > 0;
+    Number.isInteger(parsedInitialSupply) &&
+    parsedInitialSupply > 0;
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -49,7 +61,7 @@ export function TeacherClasses({ selectedClassId, onSelect }: Props) {
       functionName: "createClass",
       args: [
         name.trim(),
-        BigInt(parsedCap),
+        BigInt(parsedInitialSupply),
         code.trim(),
         classNameHash(name.trim()),
         session.nameHash,
@@ -65,6 +77,15 @@ export function TeacherClasses({ selectedClassId, onSelect }: Props) {
     <section className="flex w-full max-w-md flex-col gap-3 rounded border p-4">
       <h2 className="text-sm font-medium">Clases</h2>
 
+      <div className="rounded border p-3 text-center">
+        <p className="text-2xl font-semibold tabular-nums">
+          {isBalanceLoading ? "…" : (balance?.toString() ?? "0")}
+        </p>
+        <p className="text-xs opacity-70">
+          CCL disponibles en tu cuenta para repartir
+        </p>
+      </div>
+
       {classes.length === 0 ? (
         <p className="text-sm opacity-70">
           {isLoading ? "Cargando…" : "Todavía no creaste ninguna clase."}
@@ -72,28 +93,13 @@ export function TeacherClasses({ selectedClassId, onSelect }: Props) {
       ) : (
         <ul className="flex flex-col gap-2">
           {classes.map(({ id, classData }) => (
-            <li
+            <ClassRow
               key={id}
-              className={`flex items-center justify-between gap-3 rounded border p-3 ${
-                selectedClassId === id ? "border-blue-500" : ""
-              }`}
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{classData.name}</p>
-                <p className="text-xs opacity-70">
-                  {classData.minted.toString()} / {classData.cap.toString()} CCL
-                  {!classData.open && " · cerrada"}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onSelect(id)}
-                className="shrink-0 rounded border px-3 py-1.5 text-sm"
-              >
-                {selectedClassId === id ? "Administrando" : "Administrar"}
-              </button>
-            </li>
+              id={id}
+              classData={classData}
+              isSelected={selectedClassId === id}
+              onSelect={onSelect}
+            />
           ))}
         </ul>
       )}
@@ -116,10 +122,10 @@ export function TeacherClasses({ selectedClassId, onSelect }: Props) {
         />
 
         <label className="flex flex-col gap-1 text-xs opacity-70">
-          Cupo de participaciones
+          Suministro inicial de CCL
           <input
-            value={cap}
-            onChange={(event) => setCap(event.target.value)}
+            value={initialSupply}
+            onChange={(event) => setInitialSupply(event.target.value)}
             type="number"
             min={1}
             step={1}
@@ -142,5 +148,102 @@ export function TeacherClasses({ selectedClassId, onSelect }: Props) {
         )}
       </form>
     </section>
+  );
+}
+
+/**
+ * One class in the teacher's list, plus its own "issue more CCL" control.
+ *
+ * `fundClass` gets its own small form here rather than sharing the panel's write hook,
+ * because several rows can sit on screen at once and each needs to track its own pending
+ * transaction and its own amount field, independent of the others and of "Crear clase".
+ */
+function ClassRow({
+  id,
+  classData,
+  isSelected,
+  onSelect,
+}: {
+  id: number;
+  classData: Class;
+  isSelected: boolean;
+  onSelect(classId: number): void;
+}) {
+  const [amount, setAmount] = useState("50");
+
+  const { write, hash, isPending, error, reset } = useTokenWrite();
+  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash });
+
+  const parsedAmount = Number(amount);
+  const isValid = Number.isInteger(parsedAmount) && parsedAmount > 0;
+  const isBusy = isPending || isConfirming;
+
+  function handleFund(event: React.FormEvent) {
+    event.preventDefault();
+    if (!isValid) return;
+
+    write({ functionName: "fundClass", args: [BigInt(id), BigInt(parsedAmount)] });
+  }
+
+  return (
+    <li
+      className={`flex flex-col gap-2 rounded border p-3 ${
+        isSelected ? "border-blue-500" : ""
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium">{classData.name}</p>
+          <p className="text-xs opacity-70">
+            {classData.issued.toString()} CCL emitidos en total
+            {!classData.open && " · cerrada"}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onSelect(id)}
+          className="shrink-0 rounded border px-3 py-1.5 text-sm"
+        >
+          {isSelected ? "Administrando" : "Administrar"}
+        </button>
+      </div>
+
+      <form
+        onSubmit={handleFund}
+        className="flex flex-col gap-1.5 border-t pt-2 sm:flex-row sm:items-center sm:gap-2"
+      >
+        <input
+          value={amount}
+          onChange={(event) => {
+            reset();
+            setAmount(event.target.value);
+          }}
+          type="number"
+          min={1}
+          step={1}
+          className="w-full rounded border px-2 py-1 text-xs sm:w-24"
+        />
+        <button
+          type="submit"
+          disabled={!isValid || isBusy}
+          className="shrink-0 rounded border px-3 py-1.5 text-xs disabled:opacity-50"
+        >
+          {isPending ? "Firmando…" : isConfirming ? "Confirmando…" : "Emitir más CCL"}
+        </button>
+      </form>
+      <p className="text-[11px] opacity-60">
+        Esto crea CCL nuevo para esta clase — no es una transferencia desde otra cuenta.
+      </p>
+
+      {isSuccess && (
+        <p className="text-xs text-green-600">CCL emitido a tu cuenta.</p>
+      )}
+      {error && (
+        <p className="text-xs break-words text-red-500">
+          {error.message.split("\n")[0]}
+        </p>
+      )}
+    </li>
   );
 }

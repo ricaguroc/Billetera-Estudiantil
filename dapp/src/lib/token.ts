@@ -1,4 +1,4 @@
-import type { Address } from "viem";
+import { BaseError, ContractFunctionRevertedError, type Address } from "viem";
 
 import {
   criptoClaseTokenAbi,
@@ -14,10 +14,32 @@ export const token = {
 /** Mirror of the `Class` struct returned by `getClass` / `getClasses`. */
 export type Class = {
   name: string;
-  cap: bigint;
-  minted: bigint;
+  /** Total CCL ever minted into this class: the opening allocation plus every top-up. A
+   *  record, not a limit — nothing on chain is checked against it any more. */
+  issued: bigint;
   open: boolean;
 };
+
+/**
+ * Name of the on-chain custom error a write reverted with, if the message can be decoded
+ * that far.
+ *
+ * `viem` wraps a revert in a chain of causes rather than exposing the decoded error
+ * directly. `BaseError.walk` finds the `ContractFunctionRevertedError` layer, whose
+ * `data.errorName` matches one of the `error` entries in this ABI — which is what lets a
+ * component tell "the teacher ran out of CCL" (`ERC20InsufficientBalance`) apart from
+ * "these two accounts are not classmates" (`PeerTransferNotAllowed`) instead of showing the
+ * same generic message for both.
+ */
+export function revertErrorName(error: unknown): string | undefined {
+  if (!(error instanceof BaseError)) return undefined;
+
+  const reverted = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
+
+  return reverted instanceof ContractFunctionRevertedError
+    ? reverted.data?.errorName
+    : undefined;
+}
 
 /** Mirror of the `Student` struct returned by `getStudents`. */
 export type Student = {
