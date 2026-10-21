@@ -647,3 +647,8 @@ Huecos conocidos y deliberados, no descuidos.
   es cerrar sesión y entrar a la otra clase (que además tiene su propia cuenta y contraseña — dos clases, dos cuentas).
   Si querés, se puede cambiar el comportamiento para que al cambiar el link estando logueado te pregunte "¿querés ir a
   esta otra clase?", pero hoy la sesión gana a propósito.
+
+
+
+
+que tan lejos esta de metamask y eso ? me convendria que tengan un metamask ?  -> q tanto me aleje del modelado principal ? XD
