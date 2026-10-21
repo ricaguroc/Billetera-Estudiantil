@@ -6,7 +6,7 @@
  * The local node keeps no state on disk: restart it, redeploy, and this value changes.
  */
 export const criptoClaseTokenAddress =
-  "0xA51c1fc2f0D1a1b8494Ed1FE312d7C3a78Ed91C0" as const;
+  "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0" as const;
 
 /**
  * The contract's ABI: the description viem needs to turn a call like
@@ -106,6 +106,33 @@ export const criptoClaseTokenAbi = [
   {
     "inputs": [],
     "name": "ClassSupplyMustBePositive",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "ECDSAInvalidSignature",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "length",
+        "type": "uint256"
+      }
+    ],
+    "name": "ECDSAInvalidSignatureLength",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "s",
+        "type": "bytes32"
+      }
+    ],
+    "name": "ECDSAInvalidSignatureS",
     "type": "error"
   },
   {
@@ -229,6 +256,27 @@ export const criptoClaseTokenAbi = [
   {
     "inputs": [],
     "name": "InvalidClassCode",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InvalidShortString",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "signer",
+        "type": "address"
+      }
+    ],
+    "name": "InvalidVoucherSignature",
     "type": "error"
   },
   {
@@ -446,6 +494,17 @@ export const criptoClaseTokenAbi = [
     "type": "error"
   },
   {
+    "inputs": [
+      {
+        "internalType": "string",
+        "name": "str",
+        "type": "string"
+      }
+    ],
+    "name": "StringTooLong",
+    "type": "error"
+  },
+  {
     "inputs": [],
     "name": "StudentKeystoreRequired",
     "type": "error"
@@ -485,6 +544,86 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "TeacherNotFound",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      }
+    ],
+    "name": "VoucherAlreadyRegistered",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "VoucherBatchEmpty",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "cards",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "blobs",
+        "type": "uint256"
+      }
+    ],
+    "name": "VoucherBatchLengthMismatch",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "VoucherCardRequired",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "VoucherKeystoreRequired",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      }
+    ],
+    "name": "VoucherNotActive",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      }
+    ],
+    "name": "VoucherNotFound",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      },
+      {
+        "internalType": "bool",
+        "name": "active",
+        "type": "bool"
+      }
+    ],
+    "name": "VoucherStateUnchanged",
     "type": "error"
   },
   {
@@ -610,6 +749,12 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "ClassOpenChanged",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [],
+    "name": "EIP712DomainChanged",
     "type": "event"
   },
   {
@@ -914,6 +1059,87 @@ export const criptoClaseTokenAbi = [
     "type": "event"
   },
   {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "bool",
+        "name": "active",
+        "type": "bool"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "round",
+        "type": "uint64"
+      }
+    ],
+    "name": "VoucherActiveChanged",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "student",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "round",
+        "type": "uint64"
+      }
+    ],
+    "name": "VoucherClaimed",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      }
+    ],
+    "name": "VoucherRegistered",
+    "type": "event"
+  },
+  {
     "inputs": [],
     "name": "acceptOwnership",
     "outputs": [],
@@ -998,6 +1224,24 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "claimVoucher",
+    "outputs": [],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {
@@ -1131,6 +1375,49 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "stateMutability": "pure",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "eip712Domain",
+    "outputs": [
+      {
+        "internalType": "bytes1",
+        "name": "fields",
+        "type": "bytes1"
+      },
+      {
+        "internalType": "string",
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "internalType": "string",
+        "name": "version",
+        "type": "string"
+      },
+      {
+        "internalType": "uint256",
+        "name": "chainId",
+        "type": "uint256"
+      },
+      {
+        "internalType": "address",
+        "name": "verifyingContract",
+        "type": "address"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "salt",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint256[]",
+        "name": "extensions",
+        "type": "uint256[]"
+      }
+    ],
+    "stateMutability": "view",
     "type": "function"
   },
   {
@@ -1614,6 +1901,103 @@ export const criptoClaseTokenAbi = [
   {
     "inputs": [
       {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      }
+    ],
+    "name": "getVoucher",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "classId",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "round",
+            "type": "uint64"
+          },
+          {
+            "internalType": "bool",
+            "name": "active",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "exists",
+            "type": "bool"
+          },
+          {
+            "internalType": "bytes",
+            "name": "blob",
+            "type": "bytes"
+          }
+        ],
+        "internalType": "struct CriptoClaseToken.Voucher",
+        "name": "",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      }
+    ],
+    "name": "getVouchers",
+    "outputs": [
+      {
+        "internalType": "address[]",
+        "name": "cards",
+        "type": "address[]"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "classId",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "round",
+            "type": "uint64"
+          },
+          {
+            "internalType": "bool",
+            "name": "active",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "exists",
+            "type": "bool"
+          },
+          {
+            "internalType": "bytes",
+            "name": "blob",
+            "type": "bytes"
+          }
+        ],
+        "internalType": "struct CriptoClaseToken.Voucher[]",
+        "name": "vouchers",
+        "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "bytes32",
         "name": "codeHash",
         "type": "bytes32"
@@ -1733,6 +2117,29 @@ export const criptoClaseTokenAbi = [
         "type": "uint256"
       },
       {
+        "internalType": "address[]",
+        "name": "cards",
+        "type": "address[]"
+      },
+      {
+        "internalType": "bytes[]",
+        "name": "blobs",
+        "type": "bytes[]"
+      }
+    ],
+    "name": "registerVouchers",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "classId",
+        "type": "uint256"
+      },
+      {
         "internalType": "bytes32",
         "name": "nameHash",
         "type": "bytes32"
@@ -1836,6 +2243,24 @@ export const criptoClaseTokenAbi = [
       }
     ],
     "name": "setRewardActive",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "card",
+        "type": "address"
+      },
+      {
+        "internalType": "bool",
+        "name": "active",
+        "type": "bool"
+      }
+    ],
+    "name": "setVoucherActive",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

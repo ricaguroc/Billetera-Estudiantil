@@ -47,7 +47,7 @@ export function useTokenWrite() {
   }, []);
 
   const write = useCallback(
-    async ({ functionName, args = [] }: WriteRequest) => {
+    async ({ functionName, args = [] }: WriteRequest): Promise<Hex | undefined> => {
       if (!walletClient?.account) return;
 
       setIsPending(true);
@@ -73,9 +73,11 @@ export function useTokenWrite() {
           maxPriorityFeePerGas: 0n,
         });
         setHash(sent);
+        return sent;
       } catch (cause) {
         setError(cause as Error);
         setPendingArgs(undefined);
+        return undefined;
       } finally {
         setIsPending(false);
       }

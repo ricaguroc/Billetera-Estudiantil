@@ -1,5 +1,5 @@
-import { type Address, type Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { bytesToHex, hexToBytes, type Address, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 /**
  * Voucher cards: the signing half.
@@ -74,4 +74,118 @@ export async function signVoucherClaim(input: VoucherClaimInput): Promise<Hex> {
       classId: input.classId,
     },
   });
+}
+
+/**
+ * Voucher cards: the sealing and link half.
+ *
+ * Every card key is stored on chain, encrypted, so the teacher can re-print from any
+ * computer. The AES-GCM key comes from HKDF-SHA256 over the teacher's own private key, not
+ * from a password: that key already has 256 bits of entropy (PBKDF2 would add nothing and
+ * cost minutes for a batch), it needs no extra prompt, and a password change re-encrypts the
+ * same key, so existing cards stay readable. It exposes nothing new, since the teacher key
+ * already controls activation and the funds a card pays out.
+ *
+ * Blob layout, raw bytes: `0x01 || iv(12) || ciphertext(32) + tag(16)` = 61 bytes. The card
+ * address is both the HKDF salt and the AES-GCM AAD, so a blob only opens for the card it
+ * was written for.
+ */
+
+const BLOB_VERSION = 1;
+const IV_BYTES = 12;
+const KEY_BYTES = 32;
+const TAG_BYTES = 16;
+const BLOB_BYTES = 1 + IV_BYTES + KEY_BYTES + TAG_BYTES;
+const HKDF_INFO = "criptoclase.voucher.v1";
+
+/** A fresh card: a random key and the address that gets registered on chain. */
+export function generateCard(): { privateKey: Hex; address: Address } {
+  const privateKey = generatePrivateKey();
+  return { privateKey, address: privateKeyToAccount(privateKey).address };
+}
+
+async function deriveBlobKey(teacherKey: Hex, card: Address): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    hexToBytes(teacherKey) as BufferSource,
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: hexToBytes(card) as BufferSource,
+      info: new TextEncoder().encode(HKDF_INFO) as BufferSource,
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+/** Seals a card key for storage on chain. The card address is derived from the key. */
+export async function encryptCardKey(teacherKey: Hex, cardKey: Hex): Promise<Hex> {
+  const card = privateKeyToAccount(cardKey).address;
+  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  const key = await deriveBlobKey(teacherKey, card);
+
+  const sealed = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: iv as BufferSource, additionalData: hexToBytes(card) as BufferSource },
+      key,
+      hexToBytes(cardKey) as BufferSource,
+    ),
+  );
+
+  const blob = new Uint8Array(BLOB_BYTES);
+  blob[0] = BLOB_VERSION;
+  blob.set(iv, 1);
+  blob.set(sealed, 1 + IV_BYTES);
+  return bytesToHex(blob);
+}
+
+/**
+ * Opens a card blob read from chain. Throws if the teacher key is wrong, the blob belongs to
+ * another card, or it was altered: AES-GCM authenticates, so none of these yield a key.
+ */
+export async function decryptCardKey(teacherKey: Hex, card: Address, blob: Hex): Promise<Hex> {
+  const bytes = hexToBytes(blob);
+
+  if (bytes.length !== BLOB_BYTES || bytes[0] !== BLOB_VERSION) {
+    throw new Error("The card blob has an unknown format.");
+  }
+
+  const key = await deriveBlobKey(teacherKey, card);
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: bytes.slice(1, 1 + IV_BYTES) as BufferSource,
+      additionalData: hexToBytes(card) as BufferSource,
+    },
+    key,
+    bytes.slice(1 + IV_BYTES) as BufferSource,
+  );
+
+  return bytesToHex(new Uint8Array(plain));
+}
+
+/**
+ * The URL printed on a card. The key rides in the fragment, which a browser never sends to a
+ * server. The `v1.` prefix cannot collide with a class link: a class slug is `[a-z0-9-]`
+ * and never contains a dot.
+ */
+export function buildClaimLink(origin: string, cardKey: Hex): string {
+  return `${origin}/claim#v1.${cardKey.slice(2)}`;
+}
+
+const FRAGMENT = /^v1\.([0-9a-fA-F]{64})$/;
+
+/** Reads a card key out of a URL fragment, or `null` if it is not a voucher fragment. */
+export function parseVoucherFragment(fragment: string): Hex | null {
+  const match = FRAGMENT.exec(fragment.replace(/^#/, ""));
+  return match ? (`0x${match[1].toLowerCase()}` as Hex) : null;
 }

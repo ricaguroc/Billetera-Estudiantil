@@ -15,6 +15,7 @@ import { RewardCatalog } from "@/components/RewardCatalog";
 import { RewardForm } from "@/components/RewardForm";
 import { TeacherClasses } from "@/components/TeacherClasses";
 import { TransferForm } from "@/components/TransferForm";
+import { VoucherPanel } from "@/components/VoucherPanel";
 import { slugify } from "@/lib/identity";
 import { useSession } from "@/lib/session";
 import { token } from "@/lib/token";
@@ -179,6 +180,7 @@ export default function Home() {
                 <>
                   <Roster classId={selectedClassId} />
                   <RewardForm classId={selectedClassId} />
+                  <VoucherPanel key={selectedClassId} classId={selectedClassId} />
                   <CreateRewardForm classId={selectedClassId} />
                   <RewardCatalog classId={selectedClassId} balance={balance} />
                   <RedemptionHistory
