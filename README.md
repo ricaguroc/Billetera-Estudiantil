@@ -2,7 +2,7 @@
 
 Token educativo de recompensa por participación, con una tienda de premios en cadena.
 
-El docente premia la participación acuñando CCL a la cuenta de un alumno. Los alumnos gastan
+El docente premia la participación transfiriendo CCL de su saldo a la cuenta de un alumno. Los alumnos gastan
 esos tokens en un catálogo de premios que el docente publica. Cada premio y cada canje quedan
 registrados en la cadena, de modo que el historial de la clase es auditable y nadie puede
 reescribirlo en silencio.
@@ -206,9 +206,10 @@ moría. Una frase de 80 bits era lo único que ganaba esa carrera offline.
 
 Eso ya no hace falta, y el motivo es de diseño, no de criptografía: **la docencia ahora es por
 clase**. No hay un dueño global de la docencia; cada clase tiene su docente (`_teacherOf[classId]`),
-y una clave robada solo puede acuñar lo que el `cap` de esa clase permite. El daño está acotado —
-y un daño acotado se banca una contraseña, que además el docente **puede cambiar**, cosa que con
-la frase no podía.
+y una clave robada solo toca las clases de ese docente: gasta de un único saldo, compartido entre
+todas ellas, y con `fundClass` puede acuñar sin límite por clase, hasta el tope global de
+emisión. Ese tope global es lo que acota el daño — y un daño acotado se banca una contraseña, que
+además el docente **puede cambiar**, cosa que con la frase no podía.
 
 Entonces el docente usa el mismo llavero cifrado que el alumno: nombre + contraseña. Lo único
 propio es cómo *nace* una clase. Cualquiera no puede abrir una: hace falta un **código de
@@ -221,8 +222,8 @@ por eso el verdadero límite del sistema es el tope global de emisión, no el c�
 
 > **En una cadena no hay "endpoint secreto".** Todo argumento de una transacción es público para
 > siempre, el código incluido. Por eso lo único que se guarda on-chain es su `keccak256`, y lo que
-> lo hace útil no es que esté oculto sino que autoriza una acción acotada — abrir una clase con su
-> propio tope — y no el sistema entero.
+> lo hace útil no es que esté oculto sino que autoriza una acción acotada — abrir una clase —
+> y no el sistema entero.
 
 ### El alumno: la clave se *genera* y se guarda cifrada
 
@@ -291,18 +292,18 @@ instalar nada, sin fondos, sin frase que perder.
 ## 8. El recorrido de una clase
 
 Un solo contrato aloja **muchas clases**. Cada `classId` tiene su propio listado de alumnos, su
-propio catálogo, sus propios canjes y **su propio tope de emisión**.
+propio catálogo, sus propios canjes y **su propio registro de lo emitido**.
 
 ```
 Admin     setClassCode(hashCodigo, habilitado)    → habilita/deshabilita un código (solo admin)
-Docente   createClass(nombre, tope, codigo,       → abre una clase con el código, queda
+Docente   createClass(nombre, asignacion, codigo, → abre una clase con el código, queda
                  hashNombreClase,                    como su docente; registra su llavero.
                  hashNombreDocente, nombre, blob)    hashNombreClase debe ser único: es lo
                                                      que deja que el link lleve el nombre
 Alumno    classByNameHash(hashNombreClase)         → resuelve un nombre de clase a su id
 Alumno    enroll(classId, hashNombre,             → toma un asiento y publica su
                  nombre, blob)                      clave cifrada
-Docente   rewardParticipation(classId, dir, n)    → acuña n CCL   (solo el docente de la clase)
+Docente   rewardParticipation(classId, dir, n)    → transfiere n CCL del saldo del docente   (solo el docente de la clase)
 Docente   createReward(classId, nombre, costo, stock)
 Alumno    redeem(rewardId)                        → quema el costo + registro Pending
 Docente   fulfillRedemption(redemptionId)         → confirma que entregó el premio
@@ -320,17 +321,50 @@ El registro queda **`Pending`** porque el premio cambia de manos en el aula, no 
 `fulfillRedemption` es la prueba en cadena de que la entrega ocurrió, y cierra el círculo que
 `redeem` abrió.
 
-**El tope por clase cuenta distinto que `ERC20Capped`.** El contador `minted` de una clase
-**nunca baja**, ni siquiera cuando un canje quema tokens. Entonces `cap` significa
-"participaciones que esta clase puede emitir en total", no "las que están dando vueltas ahora".
-Es la lectura más estricta y la que espera un docente. `ERC20Capped`, en cambio, compara contra
-`totalSupply()`, que sí baja al quemar — su tope se relaja solo. Los dos conviven: el tope del
-constructor es el techo de todo el contrato, y los topes por clase van debajo.
+**`issued` es un registro, no un límite.** El campo `issued` de una clase suma todo lo que se
+acuñó en ella (la asignación inicial más cada `fundClass`) y **nunca baja**, ni siquiera cuando
+un canje quema tokens. Pero nada se compara contra él: el contrato no impone un tope por clase,
+y `fundClass(classId, monto)` acuña cualquier monto al docente de esa clase. `ERC20Capped`, en
+cambio, compara contra `totalSupply()`, que sí baja al quemar. El único límite real es el tope
+del constructor, el techo de todo el contrato.
 
 **El historial es público para toda la clase**, y es a propósito: `getRedemptions` es una
 función pública y los logs `RewardRedeemed` los lee cualquiera con la URL del nodo. Esconder
 filas en la interfaz no las haría privadas — solo enseñaría que un libro mayor público es de
 alguna manera discreto. No lo es.
+
+### Tarjetas con QR
+
+Además de premiar a mano, el docente puede repartir **tarjetas con un código QR**. Cada
+tarjeta vale **1 CCL**, sale del saldo del docente (no se acuña nada) y paga **una sola vez por
+activación**.
+
+```
+Docente   registerVouchers(classId, tarjetas, blobs)   → registra N tarjetas de una vez (hasta 50 en la dApp)
+Docente   setVoucherActive(tarjeta, activa)             → la enciende o apaga; cada encendido sube la "ronda"
+Alumno    claimVoucher(tarjeta, firma)                  → cobra 1 CCL; la tarjeta se apaga en la misma transacción
+```
+
+**Cómo la usa el docente.** En su clase, el panel "Tarjetas con QR" genera las tarjetas, las
+registra en una transacción y las imprime (cada una con su número y el nombre de la clase).
+Nacen **apagadas**: se activan una por una, justo antes de repartirlas, y quedan encendidas
+hasta que alguien la cobra o el docente la apaga. La lista muestra cada tarjeta, si está
+activa y su ronda, y debajo aparece el historial "Tarjeta N → Nombre, hora" de los cobros.
+Como la clave de cada tarjeta se guarda **cifrada en la cadena**, se pueden reimprimir todas
+desde cualquier computadora iniciando sesión como docente.
+
+**Cómo la cobra el alumno.** Escanea el QR, que abre `/claim#v1.<clave>`. Si no tiene sesión,
+ingresa (o se anota) ahí mismo, sin salir de la página, y después toca **"Cobrar 1 CCL"**. La
+dApp firma el cobro con la clave de la tarjeta (EIP-712: tarjeta, alumno, ronda y clase) y envía
+`claimVoucher`. Antes de cobrar le avisa, en lenguaje claro, si la tarjeta no existe, está
+apagada, es de otra clase, si entró como docente o si el docente se quedó sin saldo. Si recarga
+la página, hay que escanear de nuevo.
+
+**La clave viaja en el fragmento (`#`), nunca en la ruta ni en la consulta**, así que el
+navegador no la manda a ningún servidor. La página la lee una vez a memoria, la borra de la barra
+de direcciones con `history.replaceState` y no la guarda en ningún almacenamiento. Las claves de
+las tarjetas se cifran con AES-GCM usando una clave derivada por HKDF-SHA256 de la clave privada
+del docente (sin contraseña extra: esa clave ya tiene 256 bits y ya controla los fondos).
 
 ## 9. Decisiones de diseño y su porqué
 
@@ -366,11 +400,12 @@ alguna manera discreto. No lo es.
 
 **Lo que protege de verdad:**
 
-- **Cada clase tiene un solo docente** (`_teacherOf[classId]`): solo esa dirección puede acuñar,
-  crear premios, liberar asientos y confirmar entregas en su clase (`onlyClassTeacher`). El
+- **Cada clase tiene un solo docente** (`_teacherOf[classId]`): solo esa dirección puede premiar,
+  sumar fondos con `fundClass`, crear premios, liberar asientos y confirmar entregas en su clase (`onlyClassTeacher`). El
   `owner` es el admin y su único poder es habilitar códigos de invitación (`setClassCode`).
 - Abrir una clase exige un **código de invitación** válido; el poder de un docente queda
-  acotado al `cap` de su clase, y el tope global de emisión acota el sistema entero.
+  acotado al tope global de emisión (no hay tope por clase: `fundClass` acuña cualquier monto al
+  docente, que gasta de un solo saldo compartido entre todas sus clases).
 - La política de transferencias está en `_update`, sin puertas laterales.
 - **La clave de cada cuenta —alumno o docente— tiene 256 bits de entropía real.** No se deriva
   de nada que se pueda adivinar; la contraseña solo abre la caja.
@@ -393,12 +428,21 @@ alguna manera discreto. No lo es.
   del docente.
 - **El código de invitación es reutilizable, así que es un filtro liviano, no un cerrojo.**
   Quien lo aprenda —un alumno que lo ve en la cartelera— también puede abrir clases. Lo que
-  contiene el daño no es el código sino el tope global de emisión y el `cap` por clase.
+  contiene el daño no es el código sino el tope global de emisión.
 - **El hash del nombre no es una credencial.** El contrato no verifica que corresponda al
   nombre que se muestra. Es un índice para encontrar un keystore, nada más.
 - **La interfaz no autoriza nada.** El botón de entrega solo se le muestra al docente, pero
   quien rechaza a un impostor es el `onlyClassTeacher` del contrato. Una pantalla nunca es un
   control de acceso.
+- **Una tarjeta fotografiada puede cobrarla otro.** Quien tenga una foto de una tarjeta
+  **activa** tiene la clave y puede firmar por sí mismo: gana el primer alumno **anotado en esa
+  clase** cuya transacción entre. La firma incluye al alumno que la envía, lo que solo impide
+  copiar un cobro ya firmado desde la red; no impide el cobro de quien tiene la foto.
+- **Una tarjeta activa que se olvida la puede cobrar cualquier alumno anotado.** Las tarjetas no
+  vencen. Hasta que el docente la apague, vale 1 CCL para cualquiera de la clase.
+- **El saldo del docente es uno solo para todas sus clases.** Las tarjetas de cualquier clase
+  pagan del mismo fondo; si llega a 0, los cobros fallan (la dApp lo avisa). Una clave de docente
+  robada puede gastar ese saldo completo, no solo el de una clase.
 - **Nada en la cadena es privado.** Balances, nombres y canjes son legibles por cualquiera con
   acceso a la red.
 
@@ -420,7 +464,7 @@ clases quedan en pie pero sin quien las conduzca.
 npm install
 npm --prefix dapp install
 
-# 2. Compilar y correr la suite (107 tests, no necesita nodo)
+# 2. Compilar y correr la suite (195 tests, no necesita nodo)
 npm test
 
 # 3. Arrancar la cadena local — dejar corriendo (puerto 8545)
@@ -440,8 +484,8 @@ El código de invitación por defecto es **`colegio-2026`** (su hash está en
 Después, en el navegador:
 
 1. Entrar a `http://localhost:3000`, tocar **Soy el/la docente** y **Crear una clase nueva**.
-2. Escribir el **código del colegio**, tu nombre y una contraseña, más el nombre y el tope de
-   la clase. Eso genera tu clave, abre la clase y te deja como su docente en una sola
+2. Escribir el **código del colegio**, tu nombre y una contraseña, más el nombre y la asignación
+   inicial de la clase. Eso genera tu clave, abre la clase y te deja como su docente en una sola
    transacción. Para volver a entrar después, usás **Ya tengo cuenta** con tu nombre y contraseña.
 3. Elegir la clase, cargar algún premio y copiar el **link de la clase** (lleva el nombre,
    p. ej. `#3ro-b-matematica`). Los nombres son únicos, así que el link resuelve a una sola
@@ -470,13 +514,16 @@ npm run reward -- 0 0xDireccionDelAlumno 5         # premiar (el alumno ya tiene
 
 ```
 contracts/CriptoClaseToken.sol   El contrato
-test/                            107 tests
+test/                            195 tests
   CriptoClaseToken.ts              token, tope global, política de transferencias, admin
-  Classes.ts                       ciclo de vida de una clase, código de invitación, tope por clase
+  Classes.ts                       ciclo de vida de una clase, código de invitación, asignación por clase
   Enrollment.ts                    asientos, keystores, liberar un nombre
   RewardShop.ts                    catálogo y canjes, por clase
   Keystore.ts                      el cifrado AES-GCM, fuera del navegador
   StudentLifecycle.ts              cripto real + cadena real, de punta a punta
+  Vouchers.ts                      tarjetas QR: registro, activación, cobro EIP-712, tamaño del bytecode
+  VoucherKeys.ts                   cifrado de claves de tarjeta, formato del enlace y del fragmento
+  VoucherClaim.ts                  las comprobaciones previas de la pantalla de cobro
 ignition/                        Despliegue; el admin y el hash del código son parámetros
 scripts/                         _chain, sync-contract, create-class, seed-shop, reward
 dapp/src/lib/                    identity, keystore, session, token, hooks
@@ -494,7 +541,8 @@ dapp/src/components/             AccessScreen, JoinClass, CreateClass, ChangePas
 | `npm run reward` | Premia a un alumno ya anotado |
 | `npm run sync:contract` | Copia ABI + dirección a la dApp |
 
-> Los tests de la raíz importan dos módulos de la dApp (`identity.ts` y `keystore.ts`) usando
+> Los tests de la raíz importan módulos de la dApp (`identity.ts`, `keystore.ts` y los de
+> tarjetas: `voucherKeys.ts`, `voucherClaim.ts`) usando
 > el mismo alias `@/` que usa el front end. Por eso `tsconfig.json` de la raíz declara
 > `paths`. Es a propósito: esa criptografía no corre en la cadena y no falla a los gritos, así
 > que se testea igual que el contrato.
@@ -508,7 +556,7 @@ Huecos conocidos y deliberados, no descuidos.
 - **El cuestionario en vivo no existe.** Requiere un servidor fuera de la cadena: las
   respuestas correctas no pueden vivir en un lugar público.
 - **El tope global de emisión no se puede configurar desde la interfaz**, solo al desplegar.
-  El tope **por clase** sí se elige al crear cada clase.
+  No hay tope por clase: al crear cada clase se elige solo su asignación inicial.
 - **No hay recuperación de contraseña, ni del docente ni del alumno.** Nadie tiene una copia:
   ni el admin, ni el contrato. Un alumno tiene `releaseSeat` (libera el nombre y deja el saldo
   viejo inalcanzable); un docente que olvida su contraseña pierde el manejo de sus clases. Es

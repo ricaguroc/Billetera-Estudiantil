@@ -129,7 +129,9 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step, EIP712 {
     ///      because the single global owner could mint without limit and a weak secret
     ///      would have handed an attacker the whole system. That is no longer true: a
     ///      teacher now owns only their own classes, and the damage a stolen teacher key
-    ///      can do is bounded by those classes' caps. A password the teacher can actually
+    ///      can do is bounded only by the global supply cap, because `fundClass` mints any
+    ///      amount to the class teacher; they spend from one balance shared across every
+    ///      class they run. A password the teacher can actually
     ///      change is worth more than a passphrase they can only lose — so a teacher now
     ///      holds a keystore exactly like a student's.
     ///

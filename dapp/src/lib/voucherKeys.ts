@@ -189,3 +189,15 @@ export function parseVoucherFragment(fragment: string): Hex | null {
   const match = FRAGMENT.exec(fragment.replace(/^#/, ""));
   return match ? (`0x${match[1].toLowerCase()}` as Hex) : null;
 }
+
+/**
+ * Whether a fragment is in the voucher namespace (`v<digits>.…`), valid or not.
+ *
+ * Class routing uses this to stay out of the way: a class slug is `[a-z0-9-]` and never
+ * holds a dot, so nothing a class link can carry matches. It is deliberately wider than
+ * `parseVoucherFragment`, so a future or malformed voucher link is still never read as a
+ * class code (no join attempt, no "class not found" banner).
+ */
+export function isVoucherFragment(fragment: string): boolean {
+  return /^v\d+\./.test(fragment.replace(/^#/, ""));
+}

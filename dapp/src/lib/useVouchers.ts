@@ -91,6 +91,9 @@ export function useVouchers(classId: number) {
       if (!Number.isInteger(count) || count < 1 || count > MAX_CARDS_PER_BATCH) return;
 
       inFlight.current = true;
+      // Clears the previous write so a card toggled earlier does not keep showing
+      // "Guardando…" while this batch is being prepared.
+      reset();
       setIsPreparing(true);
       setRegisterError(null);
       setBatch(null);
@@ -108,7 +111,19 @@ export function useVouchers(classId: number) {
         // cards that never reached the chain are dropped here.
         if (!sent) return;
 
-        const receipt = await publicClient.waitForTransactionReceipt({ hash: sent });
+        let receipt;
+        try {
+          receipt = await publicClient.waitForTransactionReceipt({ hash: sent });
+        } catch {
+          // The transaction was already sent, so the cards may well be registered. A
+          // generic failure here would invite a second batch and orphaned cards.
+          if (mounted.current) {
+            setRegisterError(
+              "No pudimos confirmar el registro. Es posible que las tarjetas ya estén registradas: revisa la lista y usa «Imprimir todas las tarjetas de nuevo».",
+            );
+          }
+          return;
+        }
         if (receipt.status !== "success") {
           if (mounted.current) {
             setRegisterError("La red rechazó el registro de las tarjetas. Inténtalo de nuevo.");
@@ -147,7 +162,7 @@ export function useVouchers(classId: number) {
         if (mounted.current) setIsPreparing(false);
       }
     },
-    [session, publicClient, classId, write, refetch],
+    [session, publicClient, classId, write, reset, refetch],
   );
 
   const setActive = useCallback(

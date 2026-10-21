@@ -11,9 +11,10 @@
  * See `keystore.ts`. A teacher used to be the exception — their key was *derived* from a
  * ten-word passphrase, because the one global owner could mint without limit and a weak
  * secret would have handed an attacker the whole system. That is no longer true: teaching
- * is scoped per class, so a stolen teacher key can only spend as much CCL as that class's
- * balance holds, and a password the teacher can actually change is worth more than a
- * passphrase they can only lose.
+ * is scoped per class, so a stolen teacher key can only touch that teacher's own classes
+ * and spend from one balance shared across all of them. It can still mint up to the global
+ * supply cap through `fundClass`; that cap is what bounds the damage. A password the
+ * teacher can actually change is worth more than a passphrase they can only lose.
  *
  * What remains here is name handling — the small, shared rules for turning what someone
  * typed into the canonical form the roster is keyed by.

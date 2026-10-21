@@ -16,12 +16,20 @@ import {
 import { useClass, useClassIdByName } from "@/lib/useClasses";
 import { useClassFragment } from "@/lib/useClassFragment";
 
-export function AccessScreen({ notice }: { notice?: ReactNode } = {}) {
+export function AccessScreen({
+  notice,
+  classId: forcedClassId,
+}: {
+  notice?: ReactNode;
+  /** A class the caller already knows (a voucher card names one), instead of the fragment. */
+  classId?: number;
+} = {}) {
   const [mode, setMode] = useState<"student" | "teacher">("student");
   const fragment = useClassFragment();
   // The link carries the class name; resolve it to the id everything else is keyed on. A
   // purely numeric fragment (an old link) is taken as the id directly.
-  const classId = useClassIdByName(fragment);
+  const fragmentClassId = useClassIdByName(fragment);
+  const classId = forcedClassId ?? fragmentClassId;
 
   return (
     <>

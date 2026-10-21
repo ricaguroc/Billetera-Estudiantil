@@ -7,6 +7,7 @@ import { useReadContract } from "wagmi";
 import { useSession } from "@/lib/session";
 import { token } from "@/lib/token";
 import { useClass } from "@/lib/useClasses";
+import { useVoucherClaims } from "@/lib/useVoucherClaims";
 import {
   MAX_CARDS_PER_BATCH,
   type PrintableCard,
@@ -49,6 +50,11 @@ export function VoucherPanel({ classId }: Props) {
     pendingCard,
     error,
   } = useVouchers(classId);
+
+  const { claims, isError: isClaimsError } = useVoucherClaims(
+    classId,
+    cards.map((card) => card.address),
+  );
 
   const [count, setCount] = useState("10");
   const [sheet, setSheet] = useState<PrintableCard[] | null>(null);
@@ -196,6 +202,29 @@ export function VoucherPanel({ classId }: Props) {
             {isReprinting ? "Preparando…" : "Imprimir todas las tarjetas de nuevo"}
           </button>
         </>
+      )}
+
+      {claims.length > 0 && (
+        <div className="flex flex-col gap-1 border-t pt-3">
+          <h3 className="text-xs font-medium opacity-70">Cobros recientes</h3>
+          <ul className="flex flex-col gap-1">
+            {claims.map((claim) => (
+              <li key={`${claim.blockNumber}-${claim.logIndex}`} className="text-xs">
+                Tarjeta {claim.cardNumber ?? "?"} →{" "}
+                {claim.studentName ?? `${claim.student.slice(0, 8)}…`},{" "}
+                {claim.timestamp === null
+                  ? "—"
+                  : new Date(claim.timestamp * 1000).toLocaleString("es")}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {isClaimsError && (
+        <p className="text-sm text-red-500">
+          No pudimos leer el historial de cobros. Se reintentará automáticamente.
+        </p>
       )}
 
       {(printError || error) && (

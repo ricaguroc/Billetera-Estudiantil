@@ -10,6 +10,7 @@ import {
   decryptCardKey,
   encryptCardKey,
   generateCard,
+  isVoucherFragment,
   parseVoucherFragment,
 } from "@/lib/voucherKeys";
 
@@ -137,6 +138,26 @@ describe("voucher card keys", function () {
     it("never mistakes a class slug for a voucher", function () {
       for (const name of ["V1", "v1 abc", "3ro B - Matematica", "v1.5", "v1"]) {
         assert.equal(parseVoucherFragment(slugify(name)), null);
+      }
+    });
+
+    it("recognises any versioned voucher fragment so class routing can ignore it", function () {
+      const hex = generatePrivateKey().slice(2);
+
+      assert.equal(isVoucherFragment(`v1.${hex}`), true);
+      assert.equal(isVoucherFragment(`#v1.${hex}`), true);
+      // A future version, or a malformed one, is still not a class code.
+      assert.equal(isVoucherFragment("v2.whatever"), true);
+      assert.equal(isVoucherFragment("v12.x"), true);
+      assert.equal(isVoucherFragment("v1."), true);
+    });
+
+    it("does not treat class links as voucher fragments", function () {
+      for (const fragment of ["", "3", "3ro-b-matematica", "v1", "v1abc", "va.1", "xv1.a", "V1.a"]) {
+        assert.equal(isVoucherFragment(fragment), false, fragment);
+      }
+      for (const name of ["V1", "v1 abc", "3ro B - Matematica", "v1.5", "v1"]) {
+        assert.equal(isVoucherFragment(slugify(name)), false, name);
       }
     });
   });

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { isVoucherFragment } from "@/lib/voucherKeys";
+
 /**
  * Reads which class this link points to from the URL fragment.
  *
@@ -20,7 +22,9 @@ export function useClassFragment(): string | null | undefined {
   useEffect(() => {
     const read = () => {
       const raw = decodeURIComponent(window.location.hash.replace(/^#/, "")).trim();
-      setFragment(raw.length > 0 ? raw : null);
+      // A voucher link (`v1.<key>`) belongs to the /claim route. Reading it here would try
+      // to resolve the card key as a class name, so it counts as "no class fragment".
+      setFragment(raw.length > 0 && !isVoucherFragment(raw) ? raw : null);
     };
 
     read();
