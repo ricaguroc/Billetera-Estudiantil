@@ -5,7 +5,11 @@ import { useRef } from "react";
 import type { Address } from "viem";
 import { usePublicClient, useReadContract } from "wagmi";
 
+import { MAX_LOG_SPAN } from "@/lib/rpcAllowlist";
 import { token } from "@/lib/token";
+
+/** Blocks per log request; must not exceed the proxy's MAX_LOG_SPAN. */
+const LOG_WINDOW = BigInt(MAX_LOG_SPAN);
 
 export type VoucherClaim = {
   /** 1-based card number, as printed; `null` if the card is not in the class list. */
@@ -49,13 +53,22 @@ export function useVoucherClaims(classId: number, cardAddresses: readonly Addres
     enabled: Boolean(publicClient),
     refetchInterval: 10000,
     queryFn: async () => {
-      const found = await publicClient!.getContractEvents({
-        ...token,
-        eventName: "VoucherClaimed",
-        args: { classId: BigInt(classId) },
-        fromBlock: 0n,
-        toBlock: "latest",
-      });
+      // The /rpc proxy refuses open-ended ranges, so resolve "latest" to a number and scan
+      // from block 0 in windows of at most LOG_WINDOW blocks (one request on a small chain).
+      const latest = await publicClient!.getBlockNumber();
+      const found = [];
+      for (let from = 0n; from <= latest; from += LOG_WINDOW) {
+        const to = from + LOG_WINDOW - 1n < latest ? from + LOG_WINDOW - 1n : latest;
+        found.push(
+          ...(await publicClient!.getContractEvents({
+            ...token,
+            eventName: "VoucherClaimed",
+            args: { classId: BigInt(classId) },
+            fromBlock: from,
+            toBlock: to,
+          })),
+        );
+      }
 
       // One block lookup per distinct block not seen before, for the time shown next to
       // each claim.

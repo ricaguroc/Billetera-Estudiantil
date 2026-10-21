@@ -1,6 +1,8 @@
 import { createConfig, http } from "wagmi";
 import { hardhat } from "wagmi/chains";
 
+import { rpcUrl } from "@/lib/rpcUrl";
+
 /**
  * wagmi configuration for CriptoClase.
  *
@@ -15,7 +17,7 @@ import { hardhat } from "wagmi/chains";
 export const wagmiConfig = createConfig({
   chains: [hardhat],
   transports: {
-    [hardhat.id]: http(),
+    [hardhat.id]: http(rpcUrl()),
   },
 });
 

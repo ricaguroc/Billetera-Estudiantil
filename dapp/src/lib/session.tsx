@@ -29,6 +29,7 @@ import {
   rekeyKeystore,
   unlockKeystore,
 } from "@/lib/keystore";
+import { rpcUrl } from "@/lib/rpcUrl";
 import { token } from "@/lib/token";
 
 export type Role = "student" | "teacher";
@@ -175,7 +176,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
  * Separate from wagmi on purpose: wagmi's hooks are React-shaped, and a keystore has to be
  * fetched in the middle of an async submit handler, not on render.
  */
-const publicClient = createPublicClient({ chain: hardhat, transport: http() });
+const publicClient = createPublicClient({ chain: hardhat, transport: http(rpcUrl()) });
 
 /**
  * Holds the key the current user signs with.
@@ -485,7 +486,7 @@ export function useWalletClient(): WalletClient | null {
     return createWalletClient({
       account: session.account,
       chain: hardhat,
-      transport: http(),
+      transport: http(rpcUrl()),
     });
   }, [session]);
 }

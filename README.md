@@ -478,6 +478,13 @@ npm run deploy:local
 npm --prefix dapp run dev
 ```
 
+El navegador **no habla directo con el nodo**: todas las llamadas pasan por `/rpc`, un proxy del
+servidor de Next que solo reenvía una lista corta de métodos de lectura y de envío de
+transacciones ya firmadas, y rechaza los métodos de desarrollo de Hardhat (`hardhat_*`, `evm_*`,
+`debug_*`…). Por eso la web funciona desde otro equipo de la red sin exponer el nodo. Por defecto
+reenvía a `http://127.0.0.1:8545`; si el nodo está en otro lado, arrancá el front end con la
+variable `RPC_UPSTREAM_URL` (solo del lado del servidor).
+
 El código de invitación por defecto es **`colegio-2026`** (su hash está en
 `ignition/parameters.local.json`; cambialo por el que quieras y volvé a desplegar).
 
