@@ -5,6 +5,8 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {ERC20Capped} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Capped.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 /// @title CriptoClaseToken (CCL)
 /// @notice Classroom currency with an on-chain reward shop. A teacher opens a class with a
@@ -35,7 +37,7 @@ import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 ///      So `issued` is an honest record of what a class minted, not a promise about what is
 ///      circulating in it. Fencing teachers in would close only half of that gap while
 ///      advertising a guarantee this design cannot keep, which is worse than not claiming it.
-contract CriptoClaseToken is ERC20Capped, Ownable2Step {
+contract CriptoClaseToken is ERC20Capped, Ownable2Step, EIP712 {
     /// @notice A course the teacher runs. Position in the array is the id.
     /// @dev `issued` is the total ever minted into this class: the allocation made when it
     ///      was opened plus every later top-up. It only grows, and it is a record rather
@@ -139,6 +141,35 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         bytes blob;
     }
 
+    /// @notice A printed QR card a teacher hands out. The card is a random key; only its
+    ///         address lives here, plus the key encrypted so the teacher can re-print it.
+    ///
+    /// @dev `round` counts activations and is what a claim signature will commit to, so a
+    ///      signature made for one activation is dead after the card is switched off and on
+    ///      again. `exists` marks a registered card (a zero `classId` is a valid class).
+    ///
+    ///      `blob` is opaque to the contract, like a keystore: the encryption can change
+    ///      without a migration. It is public and permanent, which is acceptable because the
+    ///      key that decrypts it is the teacher's own, never the card's.
+    struct Voucher {
+        uint256 classId;
+        uint64 round;
+        bool active;
+        bool exists;
+        bytes blob;
+    }
+
+    /// @dev Reward paid for one card, in whole CCL. A constant, not a parameter: the card's
+    ///      signature does not cover an amount, so the amount cannot be chosen by its holder.
+    uint256 private constant VOUCHER_REWARD = 1;
+
+    /// @dev EIP-712 type a card signs. `claimer` binds the signature to the student who will
+    ///      submit it, so a signature copied out of the mempool cannot be resubmitted by
+    ///      someone else, and `round` to one activation of the card, so a switched-off-and-on
+    ///      card kills its old signatures.
+    bytes32 private constant VOUCHER_CLAIM_TYPEHASH =
+        keccak256("VoucherClaim(address card,address claimer,uint64 round,uint256 classId)");
+
     /// @dev Position in the array is the id. Nothing is ever removed, so ids are stable.
     Class[] private _classes;
     Reward[] private _rewards;
@@ -199,6 +230,13 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     ///      name (the same form the URL carries), so two names that would share a link collide.
     mapping(bytes32 classNameHash => uint256 classIdPlusOne) private _classByName;
 
+    /// @dev Every registered voucher card, by the address of its key.
+    mapping(address card => Voucher) private _vouchers;
+
+    /// @dev The cards each class has registered, in registration order, so the teacher panel
+    ///      can list them without scanning logs.
+    mapping(uint256 classId => address[] cards) private _classVouchers;
+
     /// @notice Rewarding zero tokens would only produce a meaningless entry in the history.
     error RewardAmountMustBePositive();
 
@@ -249,6 +287,29 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     /// @notice One address, one seat. Enrolling again from an account that already sits in
     ///         a class would open a route for tokens to leak from one class into another.
     error AccountInAnotherClass(address account, uint256 classId);
+
+    /// @notice A registration with no cards would only waste gas and emit nothing.
+    error VoucherBatchEmpty();
+    /// @notice Every card needs exactly one encrypted key blob.
+    error VoucherBatchLengthMismatch(uint256 cards, uint256 blobs);
+    /// @notice The zero address cannot be a card: it is what an unset signer recovers to.
+    error VoucherCardRequired();
+    /// @notice A card without its encrypted key could never be re-printed.
+    error VoucherKeystoreRequired();
+    /// @notice A card address can be registered once, ever. Overwriting would let a teacher
+    ///         silently swap the key behind a card already printed and handed out.
+    error VoucherAlreadyRegistered(address card);
+    /// @notice The address was never registered as a voucher card.
+    error VoucherNotFound(address card);
+    /// @notice Setting the state a card is already in is rejected rather than ignored, so the
+    ///         round can never be bumped twice for one real activation.
+    error VoucherStateUnchanged(address card, bool active);
+    /// @notice The card is switched off: never activated, switched off by the teacher, or
+    ///         already claimed. A claimed card stays dead until the teacher switches it on again.
+    error VoucherNotActive(address card);
+    /// @notice The signature does not come from the card's key, or it was made for a different
+    ///         claimer, activation round, class, chain or contract. `signer` is who it recovers to.
+    error InvalidVoucherSignature(address card, address signer);
 
     /// @notice Emitted when a teacher opens a class. `teacher` is the account that created
     ///         it and the only one who may administer it thereafter.
@@ -328,6 +389,27 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         address previousAccount
     );
 
+    /// @notice Emitted once per card when a teacher registers it for a class.
+    event VoucherRegistered(uint256 indexed classId, address indexed card);
+
+    /// @notice Emitted when a card is switched on or off. `round` is the card's activation
+    ///         count after the change: it grows only when the card is switched on.
+    event VoucherActiveChanged(
+        address indexed card,
+        uint256 indexed classId,
+        bool active,
+        uint64 round
+    );
+
+    /// @notice Emitted when a student cashes in a card. Together with `VoucherRegistered` and
+    ///         `VoucherActiveChanged` it is the whole claim history: no history is stored.
+    event VoucherClaimed(
+        uint256 indexed classId,
+        address indexed card,
+        address indexed student,
+        uint64 round
+    );
+
     /// @param admin Address that administers the deployment: it enables the invite codes
     ///        teachers use to open classes, but it is not itself a teacher and never mints.
     /// @param maxSupply Ceiling across every class. Immutable once deployed; the
@@ -336,7 +418,7 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     constructor(
         address admin,
         uint256 maxSupply
-    ) ERC20("CriptoClase", "CCL") ERC20Capped(maxSupply) Ownable(admin) {}
+    ) ERC20("CriptoClase", "CCL") ERC20Capped(maxSupply) Ownable(admin) EIP712("CriptoClase", "1") {}
 
     /// @notice CCL is indivisible: half a class participation does not exist.
     /// @dev Overriding ERC20's default of 18 makes the invalid state unrepresentable.
@@ -758,6 +840,123 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
         emit RewardCreated(rewardId, classId, name, cost, stock);
     }
 
+    // ---------------------------------------------------------------------------------
+    // Voucher cards (teacher)
+    // ---------------------------------------------------------------------------------
+
+    /// @notice Registers a batch of QR cards for a class. They start switched off.
+    /// @dev The key behind each card never reaches the chain in the clear: `blobs[i]` is that
+    ///      key encrypted for the teacher, kept so the cards can be re-printed anywhere.
+    /// @param classId The class the cards belong to; the caller must be its teacher.
+    /// @param cards Addresses derived from freshly generated card keys.
+    /// @param blobs The encrypted key of each card, in the same order.
+    function registerVouchers(
+        uint256 classId,
+        address[] calldata cards,
+        bytes[] calldata blobs
+    ) external onlyClassTeacher(classId) {
+        if (cards.length == 0) {
+            revert VoucherBatchEmpty();
+        }
+        if (cards.length != blobs.length) {
+            revert VoucherBatchLengthMismatch(cards.length, blobs.length);
+        }
+
+        for (uint256 i = 0; i < cards.length; i++) {
+            address card = cards[i];
+            if (card == address(0)) {
+                revert VoucherCardRequired();
+            }
+            if (blobs[i].length == 0) {
+                revert VoucherKeystoreRequired();
+            }
+            if (_vouchers[card].exists) {
+                revert VoucherAlreadyRegistered(card);
+            }
+
+            _vouchers[card] = Voucher({
+                classId: classId,
+                round: 0,
+                active: false,
+                exists: true,
+                blob: blobs[i]
+            });
+            _classVouchers[classId].push(card);
+
+            emit VoucherRegistered(classId, card);
+        }
+    }
+
+    /// @notice Switches a card on or off. Only the teacher of the card's class may.
+    /// @dev The round grows only on the off-to-on transition; switching off keeps it. Together
+    ///      with the same-state rejection, each real activation owns exactly one round.
+    function setVoucherActive(address card, bool active) external {
+        Voucher storage voucher = _vouchers[card];
+        if (!voucher.exists) {
+            revert VoucherNotFound(card);
+        }
+        if (_teacherOf[voucher.classId] != msg.sender) {
+            revert NotClassTeacher(voucher.classId, msg.sender);
+        }
+        if (voucher.active == active) {
+            revert VoucherStateUnchanged(card, active);
+        }
+
+        voucher.active = active;
+        if (active) {
+            voucher.round += 1;
+        }
+
+        emit VoucherActiveChanged(card, voucher.classId, active, voucher.round);
+    }
+
+    /// @notice Cashes in a card: pays the caller 1 CCL out of the class teacher's balance.
+    /// @dev The signature must name the caller as `claimer`, which only defeats copying an
+    ///      already-signed claim out of the mempool. The QR holds the card's private key, so
+    ///      anyone who photographs it and is enrolled in the card's class can sign for
+    ///      themselves and claim first while the card is active (accepted risk). The real
+    ///      limits are enrollment and one claim per activation.
+    ///      Nothing is minted: the coin moves from the teacher through the normal transfer
+    ///      policy, and a teacher without balance makes the claim revert with
+    ///      `ERC20InsufficientBalance`, leaving the card switched on. The payout draws from
+    ///      the teacher's single balance, shared across all their classes.
+    ///
+    ///      The card is switched off before the transfer, so a second claim of the same
+    ///      activation can never succeed.
+    /// @param card The card being cashed in (the address of its key).
+    /// @param signature EIP-712 `VoucherClaim` signature made by the card's key.
+    function claimVoucher(address card, bytes calldata signature) external {
+        Voucher storage voucher = _vouchers[card];
+        // Existence first: an unregistered card reads classId 0, which is a real class.
+        if (!voucher.exists) {
+            revert VoucherNotFound(card);
+        }
+        if (!voucher.active) {
+            revert VoucherNotActive(card);
+        }
+        uint256 classId = voucher.classId;
+        // Only the card's own roster may cash it in. Class OPEN/CLOSED is deliberately not
+        // checked: closing stops new seats, not the students already sitting in the class.
+        if (!_enrolled[classId][msg.sender]) {
+            revert NotEnrolled(classId, msg.sender);
+        }
+
+        bytes32 digest = _hashTypedDataV4(
+            keccak256(
+                abi.encode(VOUCHER_CLAIM_TYPEHASH, card, msg.sender, voucher.round, classId)
+            )
+        );
+        address signer = ECDSA.recover(digest, signature);
+        if (signer != card) {
+            revert InvalidVoucherSignature(card, signer);
+        }
+
+        voucher.active = false;
+        _transfer(_teacherOf[classId], msg.sender, VOUCHER_REWARD);
+
+        emit VoucherClaimed(classId, card, msg.sender, voucher.round);
+    }
+
     /// @notice Takes a reward off the shelf, or puts it back.
     /// @dev Rewards are never deleted. Past redemptions must keep pointing at something.
     function setRewardActive(uint256 rewardId, bool active) external {
@@ -925,6 +1124,26 @@ contract CriptoClaseToken is ERC20Capped, Ownable2Step {
     ) external view returns (bool exists, uint256 classId) {
         uint256 stored = _classByName[classNameHash];
         return (stored != 0, stored == 0 ? 0 : stored - 1);
+    }
+
+    /// @notice One voucher card. `exists == false` means the address was never registered.
+    function getVoucher(address card) external view returns (Voucher memory) {
+        return _vouchers[card];
+    }
+
+    /// @notice Every card a class has registered, with its state and encrypted key.
+    /// @dev What the teacher panel reads, and what re-printing on another computer starts
+    ///      from. `cards[i]` is the address of `vouchers[i]`.
+    function getVouchers(
+        uint256 classId
+    ) external view returns (address[] memory cards, Voucher[] memory vouchers) {
+        _requireClass(classId);
+
+        cards = _classVouchers[classId];
+        vouchers = new Voucher[](cards.length);
+        for (uint256 i = 0; i < cards.length; i++) {
+            vouchers[i] = _vouchers[cards[i]];
+        }
     }
 
     /// @notice The teacher who administers a class.
