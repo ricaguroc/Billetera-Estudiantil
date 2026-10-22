@@ -163,6 +163,15 @@ describe("ClassFactory", async function () {
       await assert.rejects(create(factory, teacher), /ClassLimitReached/);
       assert.equal((await factory.read.classesOf([teacher.account.address])).length, 3);
     });
+
+    it("a cap of zero is a kill switch for new classes and consumes no use", async function () {
+      const factory = await deployFactory(5);
+      await factory.write.setMaxClassesPerTeacher([0]);
+
+      await assert.rejects(create(factory, teacher), /ClassLimitReached/);
+      assert.equal(await factory.read.classCount(), 0n);
+      assert.equal(await factory.read.inviteUsesOf([CODE_HASH]), 5);
+    });
   });
 
   describe("admin", function () {

@@ -12,6 +12,8 @@ import {ClassToken} from "./ClassToken.sol";
 /// @dev Residual risk (accepted): the plain invite code is visible in calldata once used, so
 ///      anyone could replay it while uses remain. Mitigation: use counters, the per-teacher
 ///      cap, and admin rotation/disable.
+///      The class cap is enforced per WALLET: a code holder can use several wallets, which is
+///      the same residual risk as the replayable code above.
 contract ClassFactory is Ownable2Step {
     struct ClassInfo {
         address cls;
@@ -52,11 +54,14 @@ contract ClassFactory is Ownable2Step {
     constructor(address admin) Ownable(admin) {}
 
     /// @notice Enable a code with `uses` creations left, or disable it with zero.
+    /// @dev This SETS the remaining uses; it does not add to them.
     function setInviteCode(bytes32 hash, uint32 uses) external onlyOwner {
         inviteUsesOf[hash] = uses;
         emit InviteCodeSet(hash, uses);
     }
 
+    /// @notice Per-wallet cap on classes. Setting it to zero acts as a kill switch for new
+    ///         classes; existing classes keep working.
     function setMaxClassesPerTeacher(uint32 max) external onlyOwner {
         maxClassesPerTeacher = max;
         emit MaxClassesPerTeacherChanged(max);
