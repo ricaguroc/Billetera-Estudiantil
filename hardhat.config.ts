@@ -11,6 +11,8 @@ export default defineConfig({
         // The optimizer brings it comfortably back under, and the private network this is
         // headed for wants optimized bytecode anyway, so it now matches the production profile.
         settings: {
+          // Matches the Besu genesis (cancunTime 0), so the bytecode never targets a newer fork.
+          evmVersion: "cancun",
           optimizer: {
             enabled: true,
             runs: 200,
@@ -20,6 +22,8 @@ export default defineConfig({
       production: {
         version: "0.8.28",
         settings: {
+          // Matches the Besu genesis (cancunTime 0), so the bytecode never targets a newer fork.
+          evmVersion: "cancun",
           optimizer: {
             enabled: true,
             runs: 200,
