@@ -7,8 +7,8 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 /// @notice One contract per class: a whole-number (decimals 0) reward token whose owner is
 ///         fixed at creation. The owner mints and keeps a label-to-wallet roster; there is
 ///         deliberately no function to transfer or renounce ownership.
-/// @dev Token core, roster, reward catalog and order creation/expiry. Payment and settlement
-///      of orders extend this contract in the next slice.
+/// @dev Token core, roster, reward catalog, and the full order lifecycle: creation, expiry,
+///      payment into escrow, delivery (burn), rejection and stale refunds.
 ///      "alias" is a reserved Solidity keyword, so the roster identifier is `label`.
 contract ClassToken is ERC20 {
     struct Student {
@@ -129,6 +129,16 @@ contract ClassToken is ERC20 {
         uint64 expiresAt
     );
     event OrderExpired(uint256 indexed id);
+    event OrderPaid(
+        uint256 indexed id,
+        address indexed payer,
+        uint128 amount,
+        bool mismatch,
+        uint64 refundableAt
+    );
+    event OrderDelivered(uint256 indexed id);
+    event OrderRejected(uint256 indexed id, address refundTo, uint128 amount);
+    event OrderRefunded(uint256 indexed id, address indexed payer, uint128 amount);
 
     error NotOwner();
     error InvalidAmount();
@@ -149,6 +159,10 @@ contract ClassToken is ERC20 {
     error OutOfStock();
     error OrderNotFound();
     error OrderNotPayable();
+    error OrderHasExpired();
+    error WrongAmount(uint256 expected, uint256 sent);
+    error OrderNotSettleable();
+    error NotStale();
     error MintToOrderAddress();
     error NotExpirable(uint256 id);
     error TooManyIds();
@@ -351,6 +365,7 @@ contract ClassToken is ERC20 {
             if (expiredId >= orders.length) revert NotExpirable(expiredId);
             Order storage stale = orders[expiredId];
             if (stale.rewardId != rewardId) revert NotExpirable(expiredId);
+            // Approved deviation (#514, griefing resistance): skipping instead of reverting.
             // Already Expired: someone ran `expireOrders` first and its stock is already
             // released. Skipping (instead of reverting) stops a third party from griefing the
             // teacher's transaction; only the Waiting -> Expired transition releases, so a
@@ -392,6 +407,58 @@ contract ClassToken is ERC20 {
     function expireOrders(uint256[] calldata ids) external {
         if (ids.length > MAX_IDS) revert TooManyIds();
         for (uint256 i; i < ids.length; ++i) _expire(ids[i]);
+    }
+
+    /// @notice Burns the escrow of a Paid order and consumes its reservation for good.
+    function deliverOrder(uint256 id) external onlyOwner {
+        Order storage o = _settleable(id, Status.Paid);
+        o.status = Status.Delivered;
+        uint256 amount = o.amount;
+        paidTotal -= amount;
+        burned += amount;
+        Reward storage reward = rewards[o.rewardId];
+        // Checked on purpose: a Paid order always holds a reservation (reserved counts the
+        // Waiting and Paid orders of the reward), so this is at least 1 and cannot underflow.
+        reward.reserved -= 1;
+        reward.redeemed += 1;
+        // Base ERC-20 update: `_burn` would route through the `_update` override below.
+        super._update(address(this), address(0), amount);
+        emit OrderDelivered(id);
+    }
+
+    /// @notice Rejects a Waiting order (expired or not: no tokens move) or a Paid order (the
+    ///         escrow goes back to the payer). Either way the reservation is released once.
+    function rejectOrder(uint256 id) external onlyOwner {
+        if (id >= orders.length) revert OrderNotFound();
+        Order storage o = orders[id];
+        address refundTo;
+        uint128 amount;
+        Status previous = o.status;
+        if (previous != Status.Paid && previous != Status.Waiting) revert OrderNotSettleable();
+        // State first, tokens last (same order as `refundStale`).
+        o.status = Status.Rejected;
+        _release(rewards[o.rewardId]);
+        if (previous == Status.Paid) {
+            refundTo = o.payer;
+            amount = o.amount;
+            paidTotal -= amount;
+            super._update(address(this), refundTo, amount);
+        }
+        emit OrderRejected(id, refundTo, amount);
+    }
+
+    /// @notice Permissionless. Returns the escrow of a Paid order to its payer once the deadline
+    ///         stored at payment time (`refundableAt`) has been reached.
+    function refundStale(uint256 id) external {
+        Order storage o = _settleable(id, Status.Paid);
+        if (block.timestamp < o.refundableAt) revert NotStale();
+        o.status = Status.Refunded;
+        uint128 amount = o.amount;
+        address payer = o.payer;
+        paidTotal -= amount;
+        _release(rewards[o.rewardId]);
+        super._update(address(this), payer, amount);
+        emit OrderRefunded(id, payer, amount);
     }
 
     function orderCount() external view returns (uint256) {
@@ -455,6 +522,12 @@ contract ClassToken is ERC20 {
         emit OrderExpired(id);
     }
 
+    function _settleable(uint256 id, Status expected) private view returns (Order storage o) {
+        if (id >= orders.length) revert OrderNotFound();
+        o = orders[id];
+        if (o.status != expected) revert OrderNotSettleable();
+    }
+
     /// @dev Saturating on both sides so a release can never revert.
     function _release(Reward storage reward) private {
         if (reward.reserved > 0) reward.reserved -= 1;
@@ -468,17 +541,54 @@ contract ClassToken is ERC20 {
 
     // ---------------------------------------------------------------- hooks
 
-    /// @dev Nobody may push tokens into the contract's own balance, which is reserved for
-    ///      escrow, and nothing may reach an order address: a mint there reverts, and a transfer
-    ///      reverts with `OrderNotPayable` until payments are enabled, so tokens are never
-    ///      stranded. Settlement moves (later slices) call `super._update` directly and so
-    ///      never reach this guard.
+    /// @dev Every mint, burn and transfer passes through here. Branch order:
+    ///      1. `to` is the class itself: revert `DirectEscrowTransfer`, so the contract balance is
+    ///         only ever escrow and always equals `paidTotal`.
+    ///      2. `to` is not an order address: plain ERC-20 move.
+    ///      3. `to` is an order address: a mint reverts `MintToOrderAddress`; otherwise this is a
+    ///         payment, checked in this order: Expired or Waiting-past-expiry `OrderHasExpired`,
+    ///         any other non-Waiting status `OrderNotPayable`, wrong value `WrongAmount`.
+    ///      A payment is escrowed in two hops (payer to order address, then order address to the
+    ///      class) so the payer's wallet logs a Transfer to the exact address it typed or scanned,
+    ///      while the tokens end up held by the class. `refundableAt` is snapshotted from
+    ///      `staleRefundWindow` at this moment, so each payer has a deterministic deadline that
+    ///      later window changes (by the owner) can neither shorten nor extend.
+    ///      Settlement moves (deliver, reject, stale refund) call `super._update` directly and so
+    ///      never reach this override.
     function _update(address from, address to, uint256 value) internal override {
         if (to == address(this)) revert DirectEscrowTransfer();
-        if (orderIdPlusOne[to] != 0) {
-            if (from == address(0)) revert MintToOrderAddress();
-            revert OrderNotPayable();
+        uint256 plusOne = orderIdPlusOne[to];
+        if (plusOne == 0) {
+            super._update(from, to, value);
+            return;
         }
+        if (from == address(0)) revert MintToOrderAddress();
+
+        uint256 id = plusOne - 1;
+        Order storage o = orders[id];
+        Status status = o.status;
+        if (status == Status.Expired || (status == Status.Waiting && _isExpired(o))) {
+            revert OrderHasExpired();
+        }
+        if (status != Status.Waiting) revert OrderNotPayable();
+        if (value != o.amount) revert WrongAmount(o.amount, value);
+
+        // Two hops, so the payer's Transfer log shows the address they typed.
         super._update(from, to, value);
+        super._update(to, address(this), value);
+        paidTotal += value;
+
+        // The mismatch is judged now, against the roster as it is at payment time.
+        uint256 position = labelIndex[keccak256(bytes(o.label))];
+        address expected = position == 0 ? address(0) : students[position - 1].wallet;
+        bool mismatch = expected != address(0) && expected != from;
+
+        uint64 refundableAt = uint64(block.timestamp + staleRefundWindow);
+        o.status = Status.Paid;
+        o.payer = from;
+        o.mismatch = mismatch;
+        o.paidAt = uint64(block.timestamp);
+        o.refundableAt = refundableAt;
+        emit OrderPaid(id, from, o.amount, mismatch, refundableAt);
     }
 }

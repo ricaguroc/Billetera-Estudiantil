@@ -10,7 +10,7 @@ import {
   zeroAddress,
 } from "viem";
 
-// Slice 2a: order creation, expiry and views. Payment and settlement arrive in slice 2b.
+// Order creation, expiry and views. Payment and settlement live in PaymentSettlement.ts.
 const WAITING = 1;
 const EXPIRED = 5;
 
@@ -579,7 +579,7 @@ describe("ClassToken orders (creation and expiry)", async function () {
       assert.equal(await token.read.totalSupply(), 0n);
     });
 
-    it("a transfer to a known order address reverts OrderNotPayable and strands nothing", async function () {
+    it("a wrong-amount transfer to an order address reverts and strands nothing", async function () {
       const token = await deployClass();
       await token.write.createReward(["Sticker", 5n, 1]);
       await create(token, 0n);
@@ -587,9 +587,9 @@ describe("ClassToken orders (creation and expiry)", async function () {
       await token.write.mint([w1.account.address, 10n]);
 
       await viem.assertions.revertWithCustomError(
-        token.write.transfer([address, 5n], { account: w1.account }),
+        token.write.transfer([address, 4n], { account: w1.account }),
         token,
-        "OrderNotPayable",
+        "WrongAmount",
       );
       assert.equal(await token.read.balanceOf([w1.account.address]), 10n);
       assert.equal(await token.read.balanceOf([address]), 0n);
@@ -623,20 +623,20 @@ describe("ClassToken orders (creation and expiry)", async function () {
       );
     });
 
-    it("transferFrom to an order address reverts OrderNotPayable", async function () {
+    it("a wrong-amount transferFrom to an order address reverts", async function () {
       const token = await deployClass();
       await token.write.createReward(["Sticker", 5n, 1]);
       await create(token, 0n);
       const address = await token.read.orderAddressOf([0n]);
       await token.write.mint([w1.account.address, 10n]);
-      await token.write.approve([stranger.account.address, 5n], { account: w1.account });
+      await token.write.approve([stranger.account.address, 6n], { account: w1.account });
 
       await viem.assertions.revertWithCustomError(
-        token.write.transferFrom([w1.account.address, address, 5n], {
+        token.write.transferFrom([w1.account.address, address, 6n], {
           account: stranger.account,
         }),
         token,
-        "OrderNotPayable",
+        "WrongAmount",
       );
       assert.equal(await token.read.balanceOf([w1.account.address]), 10n);
     });

@@ -3,17 +3,14 @@ import { describe, it } from "node:test";
 
 import hre, { network } from "hardhat";
 
-// Smoke test for slice 1b: it reports the sizes and enforces only a loose bound.
-// The real gate (runtime < 21504, factory initcode < 49152) lands in slice 2b.
-// Slice 2a adds an EARLY SIGNAL: if the ClassToken runtime passes ~18 KB, the EIP-1167 clones
-// fallback has to move earlier in the plan.
-const EIP170_LIMIT = 24_576;
-const CLASS_TOKEN_EARLY_SIGNAL = 18_432;
-const EIP3860_LIMIT = 49_152;
+// Size GATE (slice 2b, contracts feature-complete): both runtimes must stay under 21504 bytes,
+// a margin below the EIP-170 limit of 24576, and the factory initcode under the EIP-3860 limit.
+const RUNTIME_GATE = 21_504;
+const INITCODE_GATE = 49_152;
 
 const byteLength = (hex: string) => (hex.length - 2) / 2;
 
-describe("BytecodeSize (smoke)", async function () {
+describe("BytecodeSize (gate)", async function () {
   const { viem } = await network.create();
   const [admin] = await viem.getWalletClients();
   const publicClient = await viem.getPublicClient();
@@ -24,7 +21,7 @@ describe("BytecodeSize (smoke)", async function () {
     return byteLength(code);
   }
 
-  it("reports ClassToken and ClassFactory sizes under the EVM limits", async function () {
+  it("keeps ClassToken and ClassFactory under the size gate", async function () {
     const token = await viem.deployContract("ClassToken", [
       "Class",
       "CCL",
@@ -42,12 +39,8 @@ describe("BytecodeSize (smoke)", async function () {
     console.log(`ClassFactory runtime: ${factoryRuntime} bytes`);
     console.log(`ClassFactory initcode: ${factoryInitcode} bytes`);
 
-    assert.ok(tokenRuntime < EIP170_LIMIT, `ClassToken runtime ${tokenRuntime}`);
-    assert.ok(
-      tokenRuntime < CLASS_TOKEN_EARLY_SIGNAL,
-      `ClassToken runtime ${tokenRuntime} passed the 18 KB early signal: move the clones fallback earlier`,
-    );
-    assert.ok(factoryRuntime < EIP170_LIMIT, `ClassFactory runtime ${factoryRuntime}`);
-    assert.ok(factoryInitcode < EIP3860_LIMIT, `ClassFactory initcode ${factoryInitcode}`);
+    assert.ok(tokenRuntime < RUNTIME_GATE, `ClassToken runtime ${tokenRuntime}`);
+    assert.ok(factoryRuntime < RUNTIME_GATE, `ClassFactory runtime ${factoryRuntime}`);
+    assert.ok(factoryInitcode < INITCODE_GATE, `ClassFactory initcode ${factoryInitcode}`);
   });
 });
