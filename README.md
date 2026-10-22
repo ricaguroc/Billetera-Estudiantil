@@ -549,6 +549,22 @@ Notas: la génesis (`besu/genesis.json`) prefinancia con saldo sin valor al admi
 docente de prueba por si alguna billetera se niega a enviar con gas cero. No uses el puerto 8545
 con Hardhat y Besu a la vez. La clave pública de la cuenta #0 de Hardhat **no** se usa en Besu.
 
+### Consola docente (`/classroom`)
+
+La ruta `/classroom` es la nueva consola, que se conecta con MetaMask (sin contraseña ni sesión).
+La red se configura con variables de entorno (ver `dapp/.env.example`; se copian a `dapp/.env.local`):
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `NEXT_PUBLIC_CHAIN_ID` | `482026` | Besu. Usar `31337` con el nodo de Hardhat. |
+| `NEXT_PUBLIC_CHAIN_NAME` | `CCL Besu` | Nombre de la red en la consola y en MetaMask. |
+| `NEXT_PUBLIC_WALLET_RPC_URL` | `http://127.0.0.1:8545` | RPC que MetaMask usa al agregar la red. |
+
+Las lecturas del navegador siguen pasando por el proxy `/rpc`; solo la billetera habla directo con
+el nodo. Valores para agregar la red a mano en MetaMask: URL de RPC `http://127.0.0.1:8545`, ID de
+cadena `482026`, símbolo `ETH`. Si la consola detecta otra red, el botón «Cambiar de red» la
+agrega con esos valores.
+
 ## 12. Estructura y scripts
 
 ```
