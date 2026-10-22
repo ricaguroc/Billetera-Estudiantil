@@ -1,0 +1,8 @@
+{
+  "ClassFactoryModule": {
+    "admin": "0x31896FF5b7cC3a3ba9A93452fbD834f6cF30fbF9",
+    "inviteCodeHash": "0xef0417cb0338224351cd8b95e2b8d7b78d8b675cee98aa1960f793a532468fdb",
+    "inviteUses": 100,
+    "maxClassesPerTeacher": 5
+  }
+}
