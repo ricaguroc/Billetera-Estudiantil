@@ -13,7 +13,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CHAIN_ID = 31337;
+// Defaults to the Hardhat node; `--chain-id 482026` syncs the Besu deployment instead.
+const chainIdFlag = process.argv.indexOf("--chain-id");
+const CHAIN_ID = chainIdFlag === -1 ? 31337 : Number(process.argv[chainIdFlag + 1]);
 const IGNITION_FUTURE_ID = "CriptoClaseTokenModule#CriptoClaseToken";
 
 const ARTIFACT = join(

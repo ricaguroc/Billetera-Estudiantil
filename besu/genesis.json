@@ -1,0 +1,31 @@
+{
+  "config": {
+    "chainId": 482026,
+    "berlinBlock": 0,
+    "londonBlock": 0,
+    "shanghaiTime": 0,
+    "cancunTime": 0,
+    "zeroBaseFee": true,
+    "qbft": {
+      "blockperiodseconds": 2,
+      "epochlength": 30000,
+      "requesttimeoutseconds": 4,
+      "blockreward": "0"
+    }
+  },
+  "nonce": "0x0",
+  "timestamp": "0x0",
+  "extraData": "0xf83aa00000000000000000000000000000000000000000000000000000000000000000d594845ceeba5396aec1774be636af7693bdc62c7446c080c0",
+  "gasLimit": "0x1fffffffffffff",
+  "difficulty": "0x1",
+  "mixHash": "0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
+  "coinbase": "0x0000000000000000000000000000000000000000",
+  "alloc": {
+    "31896ff5b7cc3a3ba9a93452fbd834f6cf30fbf9": {
+      "balance": "0xd3c21bcecceda1000000"
+    },
+    "78d0ed72a275071353c0001bf7cd0740dc7f6142": {
+      "balance": "0xd3c21bcecceda1000000"
+    }
+  }
+}

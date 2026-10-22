@@ -1,5 +1,5 @@
 import hardhatToolboxViemPlugin from "@nomicfoundation/hardhat-toolbox-viem";
-import { defineConfig } from "hardhat/config";
+import { configVariable, defineConfig } from "hardhat/config";
 
 export default defineConfig({
   plugins: [hardhatToolboxViemPlugin],
@@ -48,6 +48,17 @@ export default defineConfig({
       type: "http",
       chainType: "l1",
       url: "http://127.0.0.1:8545",
+    },
+    // Persistent single-validator QBFT node started with `npm run node:besu` (see besu/).
+    // The deployer key is generated locally into besu/.keys/.env and never committed;
+    // `npm run deploy:besu` loads that file, and other shells can export the variable.
+    besu: {
+      type: "http",
+      chainType: "l1",
+      url: "http://127.0.0.1:8545",
+      chainId: 482026,
+      accounts: [configVariable("BESU_DEPLOYER_KEY")],
+      gasPrice: 0,
     },
   },
 });

@@ -13,3 +13,11 @@ ignition/deployments/chain-31337/
 .env
 .env.*
 !.env.example
+
+# Local Besu node: portable toolchain, downloaded archives, chain data and private keys
+.tools/
+besu/data/
+besu/.keys/
+
+# Besu local deployments
+ignition/deployments/chain-482026/

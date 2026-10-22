@@ -517,6 +517,38 @@ npm run seed:shop -- 0                             # tres premios de ejemplo en 
 npm run reward -- 0 0xDireccionDelAlumno 5         # premiar (el alumno ya tiene que estar anotado)
 ```
 
+### Nodo local con Besu (cadena persistente, sin gas)
+
+`npm run node` usa el nodo en memoria de Hardhat: al reiniciarlo se pierde todo. Para una cadena
+que conserve su estado hay una alternativa con Hyperledger Besu (QBFT con un solo validador,
+chainId **482026**, gas en cero). Hardhat sigue compilando, probando y desplegando; Besu solo
+reemplaza al nodo.
+
+1. **Herramientas portables** (sin permisos de administrador, nada se instala en el sistema).
+   Descargar y extraer en `.tools/` (carpeta ignorada por git):
+   - Temurin JDK 25 (zip; Besu 26.x exige Java 25) en `.tools/jdk/`
+   - Besu (zip, última versión estable de https://github.com/besu-eth/besu/releases) en `.tools/besu/`
+   - Los archivos descargados van en `.tools/downloads/`; comprobar su SHA-256 contra el archivo
+     `.sha256` que publica el release.
+2. **Claves.** Las claves del administrador, del docente de prueba y del validador se generan
+   localmente en `besu/.keys/` (ignorada por git, nunca se sube). La clave del administrador
+   queda en `besu/.keys/.env` como `BESU_DEPLOYER_KEY`. Las direcciones públicas están en
+   `besu/.keys/addresses.json`; la del administrador también figura en
+   `ignition/parameters.besu.json`.
+3. **Arrancar el nodo** (dejar corriendo, puerto 8545):
+   ```bash
+   npm run node:besu            # agregar -- --reset para borrar la cadena y empezar de cero
+   ```
+   Los datos persisten en `besu/data/`.
+4. **Desplegar** en otra terminal: `npm run deploy:besu` (usa la red `besu` de
+   `hardhat.config.ts` y sincroniza la ABI para el chainId 482026).
+5. **Front end:** `RPC_UPSTREAM_URL` no hace falta (el valor por defecto ya es
+   `http://127.0.0.1:8545`).
+
+Notas: la génesis (`besu/genesis.json`) prefinancia con saldo sin valor al administrador y a un
+docente de prueba por si alguna billetera se niega a enviar con gas cero. No uses el puerto 8545
+con Hardhat y Besu a la vez. La clave pública de la cuenta #0 de Hardhat **no** se usa en Besu.
+
 ## 12. Estructura y scripts
 
 ```
