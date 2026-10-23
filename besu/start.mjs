@@ -38,6 +38,13 @@ if (!besuHome) {
 }
 
 const dataDir = join(ROOT, "besu", "data");
+
+const CORS_ORIGINS = [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn", // MetaMask (Chrome Web Store)
+  "chrome-extension://ejbalbakoplchlghecdalmeeeajnimhm", // MetaMask (Edge Add-ons)
+];
 if (process.argv.includes("--reset")) {
   rmSync(dataDir, { recursive: true, force: true });
   console.log("Data dir wiped: the chain restarts from block 0.");
@@ -60,7 +67,8 @@ const args = [
   "--rpc-http-port=8545",
   "--rpc-http-api=ETH,NET,WEB3,QBFT,TXPOOL",
   "--host-allowlist=localhost,127.0.0.1",
-  "--rpc-http-cors-origins=http://localhost:3000,http://127.0.0.1:3000",
+  // MetaMask calls the RPC from its extension origin, not from the dApp page.
+  `--rpc-http-cors-origins=${CORS_ORIGINS.join(",")}`,
 ];
 
 const bin = join(besuHome, "bin", win ? "besu.bat" : "besu");
