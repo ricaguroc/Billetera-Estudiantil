@@ -14,8 +14,8 @@ import { classroomChain } from "./chain";
  * Reads: through the `/rpc` proxy, batched up to the proxy's `MAX_BATCH_SIZE`.
  * Writes: MetaMask signs and sends them to the RPC it was configured with.
  *
- * It deliberately does not redeclare wagmi's global `Register`; the legacy config still
- * owns that until the legacy files are removed.
+ * It is also registered as wagmi's global config type (see the `Register` declaration
+ * below), so every hook infers the configured chain instead of a generic one.
  */
 export const classroomWagmiConfig = createConfig({
   chains: [classroomChain],
@@ -25,3 +25,9 @@ export const classroomWagmiConfig = createConfig({
     [classroomChain.id]: http(rpcUrl(), { batch: { batchSize: MAX_BATCH_SIZE } }),
   },
 });
+
+declare module "wagmi" {
+  interface Register {
+    config: typeof classroomWagmiConfig;
+  }
+}

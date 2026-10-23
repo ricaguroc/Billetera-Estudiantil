@@ -4,8 +4,7 @@ import { defineChain } from "viem";
  * Chain configuration for the classroom console, driven by environment variables.
  *
  * Besu (chainId 482026) is the real target; Hardhat (31337) works by setting
- * `NEXT_PUBLIC_CHAIN_ID=31337`. Nothing here is hardcoded to a single network, which is
- * the point of living apart from the legacy `lib/wagmi.ts` (pinned to Hardhat).
+ * `NEXT_PUBLIC_CHAIN_ID=31337`. Nothing here is hardcoded to a single network.
  *
  * `NEXT_PUBLIC_WALLET_RPC_URL` is the URL MetaMask is told to use when the network is
  * added. It is NOT used for browser reads: those always go through the `/rpc` proxy.

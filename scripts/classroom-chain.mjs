@@ -1,6 +1,5 @@
 /**
- * Shared plumbing for the classroom dev helper scripts (new module; the legacy
- * `_chain.mjs` is untouched until the removal slice).
+ * Shared plumbing for the classroom dev helper scripts.
  *
  * Target chain: `CLASSROOM_CHAIN=besu` (chain 482026, keys from besu/.keys/.env) or the
  * default local Hardhat node (chain 31337, Hardhat's published dev account 0). `RPC_URL`
@@ -67,7 +66,7 @@ export function clients(privateKey = teacherKey()) {
 }
 
 export async function connect(privateKey = teacherKey()) {
-  const deployHint = `Run \`npm run deploy:classroom:${IS_BESU ? "besu" : "local"}\` first.`;
+  const deployHint = `Run \`npm run deploy:${IS_BESU ? "besu" : "local"}\` first.`;
   const abi = async (name) =>
     (await readJson(join(ROOT, `artifacts/contracts/${name}.sol/${name}.json`), "Run `npm run build` first.")).abi;
   const addresses = await readJson(

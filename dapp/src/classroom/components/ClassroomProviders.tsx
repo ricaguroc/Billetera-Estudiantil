@@ -6,9 +6,8 @@ import { useState, type ReactNode } from "react";
 import { ClassroomWagmiProvider } from "../lib/ClassroomWagmiProvider";
 
 /**
- * Providers for the `/classroom` route. They sit INSIDE the root layout's legacy
- * providers and shadow them: wagmi hooks resolve the nearest provider, so everything under
- * `/classroom` uses the injected-wallet config and its own query cache.
+ * Providers for the `/classroom` route: the injected-wallet wagmi config and its own
+ * query cache. The root layout mounts no providers.
  */
 export function ClassroomProviders({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => new QueryClient());

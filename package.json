@@ -10,15 +10,10 @@
     "clean": "hardhat clean",
     "node": "hardhat node --network hardhat",
     "sync:contract": "node scripts/sync-contract.mjs",
-    "class:create": "node scripts/create-class.mjs",
-    "reward": "node scripts/reward.mjs",
-    "seed:shop": "node scripts/seed-shop.mjs",
     "node:besu": "node besu/start.mjs",
     "deploy:besu": "node scripts/deploy-besu.mjs",
     "fund": "node scripts/fund.mjs",
-    "deploy:classroom:besu": "node scripts/deploy-besu.mjs --classroom",
-    "deploy:classroom:local": "hardhat ignition deploy ignition/modules/ClassFactory.ts --network localhost --parameters ignition/parameters.classroom.local.json && node scripts/sync-contract.mjs --target classroom",
-    "deploy:local": "hardhat ignition deploy ignition/modules/CriptoClaseToken.ts --network localhost --parameters ignition/parameters.local.json && npm run sync:contract"
+    "deploy:local": "hardhat ignition deploy ignition/modules/ClassFactory.ts --network localhost --parameters ignition/parameters.classroom.local.json && npm run sync:contract"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",

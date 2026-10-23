@@ -14,9 +14,9 @@ type WriteRequest<TAbi extends Abi> = {
 /**
  * Sends a transaction through the connected wallet (MetaMask).
  *
- * Same `{ write, reset, hash, isPending, error, pendingArgs }` shape as the legacy
- * `useTokenWrite`, but over `writeContractAsync`: the wallet signs and sends to its own
- * RPC, and the user approves each call. No fee overrides.
+ * Exposes `{ write, reset, hash, isPending, error, pendingArgs }` over
+ * `writeContractAsync`: the wallet signs and sends to its own RPC, and the user approves
+ * each call. No fee overrides.
  *
  * `isPending` covers "waiting for the wallet and submission". Pair `hash` with
  * `useTxDone` for the mining and final states.
@@ -64,7 +64,6 @@ export function useContractWrite<const TAbi extends Abi>(target: {
           args,
           chainId: registeredChainId(),
         };
-        // TODO(slice 7): remove when the legacy wagmi Register is deleted
         const sent = await writeContractAsync(
           request as unknown as Parameters<typeof writeContractAsync>[0],
         );
