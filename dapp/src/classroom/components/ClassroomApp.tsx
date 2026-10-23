@@ -7,8 +7,10 @@ import { useAccount, useDisconnect } from "wagmi";
 import { classroomChainConfig } from "../lib/chain";
 import { shortAddress } from "../lib/format";
 import { useIsClassOwner, type ClassInfo } from "../lib/useClassList";
+import { ClassDashboard } from "./ClassDashboard";
 import { ClassPicker } from "./ClassPicker";
 import { ConnectScreen } from "./ConnectScreen";
+import { CreateClassForm } from "./CreateClassForm";
 import { WrongNetwork } from "./WrongNetwork";
 
 function ClassBrowser({ account }: { account: Address }) {
@@ -16,20 +18,29 @@ function ClassBrowser({ account }: { account: Address }) {
   const { isOwner } = useIsClassOwner(selected?.cls, account);
 
   return (
-    <div className="flex w-full max-w-md flex-col gap-6">
+    <div className="flex w-full max-w-3xl flex-col items-center gap-6">
+      <CreateClassForm />
       <ClassPicker account={account} selected={selected?.cls} onSelect={setSelected} />
 
       {selected && (
-        <section className="flex flex-col gap-1 rounded border p-4 text-sm">
-          <h2 className="text-lg font-semibold">{selected.name}</h2>
-          <p className="font-mono text-xs break-all opacity-60">{selected.cls}</p>
-          {isOwner === true && <p>Eres el propietario de esta clase.</p>}
-          {isOwner === false && (
-            <p className="opacity-70">
-              Solo lectura: esta cuenta no es la propietaria de la clase.
-            </p>
-          )}
-        </section>
+        <>
+          <section className="flex w-full max-w-md flex-col gap-1 rounded border p-4 text-sm">
+            <h2 className="text-lg font-semibold">{selected.name}</h2>
+            <p className="font-mono text-xs break-all opacity-60">{selected.cls}</p>
+            {isOwner === true && <p>Eres el propietario de esta clase.</p>}
+            {isOwner === false && (
+              <p className="opacity-70">
+                Solo lectura: esta cuenta no es la propietaria de la clase.
+              </p>
+            )}
+          </section>
+          <ClassDashboard
+            key={selected.cls}
+            cls={selected.cls}
+            account={account}
+            isOwner={isOwner}
+          />
+        </>
       )}
     </div>
   );

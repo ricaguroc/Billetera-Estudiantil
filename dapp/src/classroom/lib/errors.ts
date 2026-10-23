@@ -40,11 +40,13 @@ const REVERT_MESSAGES: Partial<Record<AbiErrorName, string>> = {
   WalletAlreadyLinked: "Esa billetera ya está vinculada a otro alumno.",
   DirectEscrowTransfer: "No se puede enviar monedas directamente a la clase.",
   MintToOrderAddress: "No se pueden crear monedas en la dirección de un pedido.",
+  ERC20InvalidReceiver: "La dirección del destinatario no es válida.",
   ERC20InsufficientBalance: "El saldo no alcanza para esta operación.",
   // Class: catalog and orders
   RewardNotFound: "El premio no existe.",
   RewardInactive: "Este premio está desactivado.",
   InvalidPrice: "El precio no es válido.",
+  InvalidName: "El nombre del premio debe tener entre 1 y 64 bytes.",
   OutOfStock: "Este premio no tiene existencias.",
   NoteTooLong: "La nota supera los 140 caracteres.",
   InvalidTtl: "La vigencia del pedido debe estar entre 1 minuto y 30 días.",

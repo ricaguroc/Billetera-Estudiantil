@@ -565,6 +565,13 @@ el nodo. Valores para agregar la red a mano en MetaMask: URL de RPC `http://127.
 cadena `482026`, símbolo `ETH`. Si la consola detecta otra red, el botón «Cambiar de red» la
 agrega con esos valores.
 
+Datos de pedidos (`dapp/src/classroom/lib/orderCache.ts`): los pedidos terminales (entregado,
+rechazado, reembolsado, vencido) nunca cambian. La consola guarda un caché de ellos por (red, clase)
+y una marca de agua: el menor id tal que todos los pedidos anteriores son terminales. Cada consulta
+lee solo la cola, desde la marca de agua hasta `orderCount()`, en páginas de 50 (el tope del
+contrato en `getOrders`), la une con el caché y avanza la marca sobre el prefijo terminal contiguo.
+Nunca se recorre todo el historial en cada consulta; el arranque en frío lee desde 0 una sola vez.
+
 ## 12. Estructura y scripts
 
 ```
