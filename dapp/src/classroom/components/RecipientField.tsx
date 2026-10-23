@@ -42,7 +42,7 @@ export function RecipientField({ cls, value, onChange }: Props) {
         <input
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder="0xâ€¦"
+          placeholder="0x…"
           autoComplete="off"
           spellCheck={false}
           className="rounded border px-3 py-2 font-mono text-sm"
@@ -59,7 +59,7 @@ export function RecipientField({ cls, value, onChange }: Props) {
             }}
             className="rounded border px-3 py-2 text-sm"
           >
-            <option value="">Seleccionarâ€¦</option>
+            <option value="">Seleccionar…</option>
             {linked.map((entry) => (
               <option key={entry.label} value={entry.wallet}>
                 {entry.label}
