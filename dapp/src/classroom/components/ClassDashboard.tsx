@@ -11,6 +11,9 @@ import { useLatestBlock } from "../lib/useLatestBlock";
 import { ClassCreateRewardForm } from "./ClassCreateRewardForm";
 import { ClassRewardCatalog } from "./ClassRewardCatalog";
 import { ClassRoster } from "./ClassRoster";
+import { CreateOrderForm } from "./CreateOrderForm";
+import { OrderList } from "./OrderList";
+import { StudentGuide } from "./StudentGuide";
 import { ClassTransferForm } from "./ClassTransferForm";
 import { MaxSupplyForm } from "./MaxSupplyForm";
 import { MintForm } from "./MintForm";
@@ -129,6 +132,9 @@ export function ClassDashboard({ cls, account, isOwner }: Props) {
       <ClassRoster cls={cls} isOwner={owner} />
       <ClassRewardCatalog cls={cls} isOwner={owner} />
       {owner && <ClassCreateRewardForm cls={cls} />}
+      <CreateOrderForm cls={cls} isOwner={owner} />
+      <OrderList cls={cls} isOwner={owner} />
+      <StudentGuide cls={cls} />
     </div>
   );
 }

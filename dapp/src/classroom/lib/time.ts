@@ -39,3 +39,13 @@ export function describeSpan(seconds: bigint): string {
   if (hours >= 1n) return hours === 1n ? "1 hora" : `${hours} horas`;
   return "menos de una hora";
 }
+
+/** "M:SS" under an hour, otherwise hours and minutes, for a countdown. */
+export function describeCountdown(seconds: bigint): string {
+  const total = Number(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours >= 1) return `${hours} h ${minutes} min`;
+  return `${minutes}:${secs.toString().padStart(2, "0")}`;
+}

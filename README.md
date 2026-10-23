@@ -572,6 +572,8 @@ lee solo la cola, desde la marca de agua hasta `orderCount()`, en páginas de 50
 contrato en `getOrders`), la une con el caché y avanza la marca sobre el prefijo terminal contiguo.
 Nunca se recorre todo el historial en cada consulta; el arranque en frío lee desde 0 una sola vez.
 
+En Hardhat con automine el tiempo de bloque solo avanza cuando se mina una transacción, así que localmente los vencimientos se ven con retraso; en Besu (bloques de 2 s) no ocurre.
+
 ## 12. Estructura y scripts
 
 ```
